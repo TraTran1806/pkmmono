@@ -1,23 +1,37 @@
 document.getElementById("fillBtn").addEventListener("click", async () => {
   let [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  let username = document.getElementById("dataInput").value.trim();
+  let inputValue = document.getElementById("dataInput").value.trim();
 
-  if (!username) {
-    alert("Vui lòng dán username vào ô text!");
+  if (!inputValue) {
+    alert("Vui lòng dán dữ liệu (định dạng ID|username) vào ô text!");
     return;
+  }
+
+  let parts = inputValue.split("|");
+  let sheetId = "";
+  let username = "";
+  if (parts.length === 2) {
+    sheetId = parts[0].trim();
+    // Đảm bảo ID luôn có 4 chữ số (ví dụ: 3 -> 0003, 123 -> 0123)
+    if (/^\d+$/.test(sheetId)) {
+      sheetId = sheetId.padStart(4, '0');
+    }
+    username = parts[1].trim();
+  } else {
+    username = inputValue; // Fallback
   }
 
   chrome.scripting.executeScript({
     target: { tabId: tab.id },
     func: runEldoradoAutomation,
-    args: [username],
+    args: [username, sheetId],
   });
 
   // Đóng popup sau khi click
   window.close();
 });
 
-function runEldoradoAutomation(usernameInput) {
+function runEldoradoAutomation(usernameInput, sheetIdInput) {
   let parsed = null;
   // ==========================================
   // 1. TRÍCH XUẤT 3 THÀNH PHẦN (USERNAME, TITLE, BODY)
@@ -467,6 +481,18 @@ function runEldoradoAutomation(usernameInput) {
       mapPokeCoins(rawData["Pokecoin"]),
     );
     await selectEldoradoDropdown("Original email", mapOriginalEmail());
+
+    // Title
+    const titleTextarea = document.querySelector('eld-textarea[aria-label="Offer title"] textarea');
+    if (titleTextarea) {
+      let finalTitle = parsed.title;
+      if (sheetIdInput) {
+        finalTitle = `#${sheetIdInput} ${parsed.title}`;
+      }
+      titleTextarea.value = finalTitle;
+      titleTextarea.dispatchEvent(new Event("input", { bubbles: true }));
+      titleTextarea.dispatchEvent(new Event("change", { bubbles: true }));
+    }
 
     // Description
     const descTextarea = document.querySelector(
