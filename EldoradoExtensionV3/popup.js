@@ -1,20 +1,24 @@
 document.getElementById("fillBtn").addEventListener("click", async () => {
   let [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
-  let text = document.getElementById("dataInput").value;
+  let username = document.getElementById("dataInput").value.trim();
 
-  if (!text.trim()) {
-    alert("Vui lòng dán dữ liệu vào ô text!");
+  if (!username) {
+    alert("Vui lòng dán username vào ô text!");
     return;
   }
 
   chrome.scripting.executeScript({
     target: { tabId: tab.id },
     func: runEldoradoAutomation,
-    args: [text],
+    args: [username],
   });
+
+  // Đóng popup sau khi click
+  window.close();
 });
 
-function runEldoradoAutomation(rawText) {
+function runEldoradoAutomation(usernameInput) {
+  let parsed = null;
   // ==========================================
   // 1. TRÍCH XUẤT 3 THÀNH PHẦN (USERNAME, TITLE, BODY)
   // ==========================================
@@ -49,8 +53,6 @@ function runEldoradoAutomation(rawText) {
     return { username, title, bodyRawText, data };
   }
 
-  const parsed = parseData(rawText);
-  if (!parsed) return;
 
   // ==========================================
   // 2. CÔNG CỤ HỖ TRỢ AUTOMATION (WAIT & DELAY)
@@ -378,14 +380,28 @@ function runEldoradoAutomation(rawText) {
 
   // --- HÀM TỰ ĐỘNG UPLOAD ẢNH QUA LOCAL SERVER ---
   async function autoUploadImages(username) {
+    const dataTransfer = new DataTransfer();
+
+    // 1. Thêm 4 ảnh cơ bản
     const filenames = [
-      "combined_image.png",
       "combined_image2.png",
       "combined_image3.png",
       "combined_image4.png",
       "combined_image6.png"
     ];
-    const dataTransfer = new DataTransfer();
+
+    // 2. Logic kiểm tra ảnh số 5 hoặc ảnh gốc
+    let img5Url = `http://localhost:8080/${encodeURIComponent(username)}/combined_image5.png`;
+    try {
+      let res5 = await fetch(img5Url);
+      if (res5.ok) {
+        filenames.push("combined_image5.png");
+      } else {
+        filenames.push("combined_image.png");
+      }
+    } catch (e) {
+      filenames.push("combined_image.png");
+    }
 
     for (const name of filenames) {
       const url = `http://localhost:8080/${encodeURIComponent(username)}/${name}`;
@@ -498,6 +514,24 @@ function runEldoradoAutomation(rawText) {
   // CHẠY CHƯƠNG TRÌNH
   // ==========================================
   (async () => {
+    // 1. Tải file extension.txt từ local server
+    const url = `http://localhost:8080/${encodeURIComponent(usernameInput)}/extension.txt`;
+    let rawText = "";
+    try {
+      const res = await fetch(url);
+      if (!res.ok) {
+         alert("Lỗi: Không tìm thấy file extension.txt cho username " + usernameInput);
+         return;
+      }
+      rawText = await res.text();
+    } catch(e) {
+      alert("Lỗi kết nối tới local server (8080): " + e.message);
+      return;
+    }
+
+    parsed = parseData(rawText);
+    if (!parsed) return;
+
     const isSuccess = await executeNavigationFlow();
     if (isSuccess) {
       await runAutoFillForm();
