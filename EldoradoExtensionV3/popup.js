@@ -348,17 +348,30 @@ function runEldoradoAutomation(usernameInput, sheetIdInput) {
   // ==========================================
   async function selectEldoradoDropdown(labelName, targetValue) {
     if (!targetValue) return;
-    const allFields = Array.from(document.querySelectorAll("div.mb-1"));
-    const fieldContainer = allFields.find((f) => {
-      const span = f.querySelector("span");
-      return span && span.textContent.trim() === labelName;
+    
+    // Tìm span có text là labelName (có thể kèm dấu :)
+    const allSpans = Array.from(document.querySelectorAll("span"));
+    const labelSpan = allSpans.find(span => {
+      const text = span.textContent.trim();
+      return text === labelName || text === labelName + ":";
     });
-    if (!fieldContainer) return;
+    
+    if (!labelSpan) return;
 
-    const parentElement = fieldContainer.parentElement;
-    const combobox = parentElement
-      ? parentElement.querySelector('div[role="combobox"]')
-      : null;
+    // Tìm thẻ cha gần nhất có chứa combobox
+    let parentElement = labelSpan.parentElement;
+    let combobox = null;
+    let searchInput = null;
+
+    for (let i = 0; i < 6; i++) {
+      if (!parentElement) break;
+      combobox = parentElement.querySelector('div[role="combobox"]');
+      if (combobox) {
+        searchInput = parentElement.querySelector("input.search-input");
+        break;
+      }
+      parentElement = parentElement.parentElement;
+    }
 
     if (combobox) {
       combobox.click();
