@@ -349,37 +349,44 @@ function runEldoradoAutomation(usernameInput, sheetIdInput) {
   async function selectEldoradoDropdown(labelName, targetValue) {
     if (!targetValue) return;
     
-    // Tìm span có text là labelName (có thể kèm dấu :)
     const allSpans = Array.from(document.querySelectorAll("span"));
-    const labelSpan = allSpans.find(span => {
-      const text = span.textContent.trim();
-      return text === labelName || text === labelName + ":";
-    });
     
-    if (!labelSpan) return;
+    let matchedCombobox = null;
+    let matchedSearchInput = null;
 
-    // Tìm thẻ cha gần nhất có chứa combobox
-    let parentElement = labelSpan.parentElement;
-    let combobox = null;
-    let searchInput = null;
+    // Duyệt qua tất cả các span có text khớp với labelName
+    for (const span of allSpans) {
+      const text = span.textContent.trim();
+      if (text === labelName || text === labelName + ":") {
+        let parentElement = span.parentElement;
+        let combobox = null;
+        let searchInput = null;
 
-    for (let i = 0; i < 6; i++) {
-      if (!parentElement) break;
-      combobox = parentElement.querySelector('div[role="combobox"]');
-      if (combobox) {
-        searchInput = parentElement.querySelector("input.search-input");
-        break;
+        for (let i = 0; i < 6; i++) {
+          if (!parentElement) break;
+          combobox = parentElement.querySelector('div[role="combobox"]');
+          if (combobox) {
+            searchInput = parentElement.querySelector("input.search-input");
+            break;
+          }
+          parentElement = parentElement.parentElement;
+        }
+
+        // Nếu span này nằm gần một combobox, đây chính xác là ô form cần điền!
+        if (combobox) {
+          matchedCombobox = combobox;
+          matchedSearchInput = searchInput;
+          break;
+        }
       }
-      parentElement = parentElement.parentElement;
     }
 
-    if (combobox) {
-      combobox.click();
+    if (matchedCombobox) {
+      matchedCombobox.click();
       await delay(400);
-      const searchInput = parentElement.querySelector("input.search-input");
-      if (searchInput) {
-        searchInput.value = targetValue;
-        searchInput.dispatchEvent(new Event("input", { bubbles: true }));
+      if (matchedSearchInput) {
+        matchedSearchInput.value = targetValue;
+        matchedSearchInput.dispatchEvent(new Event("input", { bubbles: true }));
         await delay(300);
       }
       const options = Array.from(
