@@ -525,18 +525,26 @@ function runEldoradoAutomation(usernameInput, sheetIdInput) {
     }
 
     // Account Details
-    const accountDetailsTextarea = document.querySelector(
-      'textarea[data-testid="offer-edit-account-0-textarea-rv79"]',
-    );
-    if (accountDetailsTextarea) {
-      const accountInfoString = `- Login name  : ${parsed.username}\n- Password    : Teamtoi273@\n\n👋 Thanks for your purchase! For a successful and safe login, view the easy-to-follow guide flowchart here:\n🔗 photos.app.goo.gl/BC7qgPHydwH5Cint7`;
-      accountDetailsTextarea.value = accountInfoString;
-      accountDetailsTextarea.dispatchEvent(
-        new Event("input", { bubbles: true }),
-      );
-      accountDetailsTextarea.dispatchEvent(
-        new Event("change", { bubbles: true }),
-      );
+    const loginInput = document.querySelector('eld-input[formcontrolname="accountLogin"] input');
+    if (loginInput) {
+      loginInput.value = parsed.username;
+      loginInput.dispatchEvent(new Event("input", { bubbles: true }));
+      loginInput.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+
+    const passwordInput = document.querySelector('eld-input[formcontrolname="accountPassword"] input');
+    if (passwordInput) {
+      passwordInput.value = "Teamtoi273@";
+      passwordInput.dispatchEvent(new Event("input", { bubbles: true }));
+      passwordInput.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+
+    const additionalInfoTextarea = document.querySelector('eld-textarea[formcontrolname="additionalInfo"] textarea');
+    if (additionalInfoTextarea) {
+      const additionalInfoString = `👋 Thanks for your purchase! For a successful and safe login, view the easy-to-follow guide flowchart here:\n🔗 photos.app.goo.gl/BC7qgPHydwH5Cint7`;
+      additionalInfoTextarea.value = additionalInfoString;
+      additionalInfoTextarea.dispatchEvent(new Event("input", { bubbles: true }));
+      additionalInfoTextarea.dispatchEvent(new Event("change", { bubbles: true }));
     }
 
     // Price
