@@ -201,6 +201,9 @@ function runEldoradoAutomation(accountsInput, config) {
     return "0-24";
   }
 
+  /* ==========================================
+     HÀM TÍNH GIÁ CŨ (ĐÃ ĐƯỢC COMMENT LẠI ĐỂ ROLLBACK KHI CẦN)
+     ==========================================
   function calculatePrice(titleText, parsedData) {
     let cleanStr = titleText
       .toLowerCase()
@@ -303,6 +306,140 @@ function runEldoradoAutomation(accountsInput, config) {
     // 6. Tính Tổng Cuối
     let total = basePrice + bBonus + cBonus + dBonus + bagBonus + ubMythBonus;
     return Number(Math.max(0, total).toFixed(2)).toString();
+  }
+  */
+
+  function calculatePrice(titleText, parsedData) {
+    let _raw = (titleText || "").toLowerCase();
+    let _c1 = _raw.replace(/\u00A0/g, " ");
+    let _c2 = _c1.replace(/\n/g, " ");
+    let _clean = _c2.replace(/,/g, " ").replace(/\s+/g, " ").trim();
+
+    // 1. _bBonus (Year Bonus)
+    let _bBonus = 0;
+    if (
+        _clean.includes("account 2016") || _clean.includes("acc 2016") ||
+        _clean.includes("account 2017") || _clean.includes("acc 2017") ||
+        _clean.includes("account 2018") || _clean.includes("acc 2018") ||
+        _clean.includes("account 2019") || _clean.includes("acc 2019")
+    ) {
+        _bBonus = 0.7;
+    }
+
+    // 2. _cBonus (Level)
+    let _lvlNum = 0;
+    let lvlMatch = _clean.match(/(?:level|lv)\s*(\d+)/);
+    if (lvlMatch) {
+        _lvlNum = parseInt(lvlMatch[1], 10);
+    }
+    let _cBonus = 0;
+    if (_lvlNum > 0) {
+        if (_lvlNum < 30) _cBonus = -0.2;
+        else if (_lvlNum >= 40 && _lvlNum <= 48) _cBonus = 0.1;
+        else if (_lvlNum === 49) _cBonus = 0.3;
+        else if (_lvlNum === 50) _cBonus = 1.0;
+        else if (_lvlNum === 51) _cBonus = 1.1;
+        else if (_lvlNum >= 52 && _lvlNum <= 58) _cBonus = 1.5;
+        else if (_lvlNum === 59) _cBonus = 1.7;
+        else if (_lvlNum === 60) _cBonus = 2.0;
+        else if (_lvlNum === 61) _cBonus = 2.1;
+        else if (_lvlNum >= 62 && _lvlNum <= 68) _cBonus = 2.5;
+        else if (_lvlNum === 69) _cBonus = 2.7;
+        else if (_lvlNum >= 70) _cBonus = 3.0;
+    }
+
+    // 3. _dBonus (Pokemon Count)
+    let _txtPkm = _clean.replace(/\bpkm\b/g, "pokemon");
+    let pkmMatch = _txtPkm.match(/(\d+)\s*pokemon/);
+    let _pkmNum = pkmMatch ? parseInt(pkmMatch[1], 10) : 0;
+    let _dBonus = 0;
+    if (pkmMatch) {
+        if (_pkmNum < 100) _dBonus = -0.2;
+        else if (_pkmNum >= 250 && _pkmNum < 400) _dBonus = 0.1;
+        else if (_pkmNum >= 400) _dBonus = 0.2;
+    }
+
+    // 4. _bagBonus
+    let bagMatch = _clean.match(/bag items\s*(\d+)/) || _clean.match(/bag\s*(\d+)/);
+    let _bagNum = bagMatch ? parseInt(bagMatch[1], 10) : 0;
+    let _hasStardust = _clean.includes("stardust");
+    let _bagBonus = 0;
+    if (bagMatch) {
+        if (_bagNum >= 800 && _hasStardust) _bagBonus = 0.2;
+        else if (_bagNum >= 800) _bagBonus = 0.1;
+        else if (_bagNum >= 750 && _hasStardust) _bagBonus = 0.1;
+    }
+
+    // 5. _ubMythBonus
+    let ubMatch = _clean.match(/(\d+)\s*ultra beasts iv 100/);
+    let _vUb = ubMatch ? parseInt(ubMatch[1], 10) : 0;
+    let mythMatch = _clean.match(/(\d+)\s*mythical iv 100/);
+    let _vMyth = mythMatch ? parseInt(mythMatch[1], 10) : 0;
+    let _ubMythBonus = (_vUb + _vMyth) * 0.2;
+
+    // Tính Cột A (TỔNG ITEMS) giống Sheet cũ
+    const getCount = (regex) => {
+      let match = _clean.match(regex);
+      return match ? parseInt(match[1], 10) : 0;
+    };
+    let shinyCount = getCount(/(\d+)\s*shiny(?!\s*legend)/);
+    let legendCount = getCount(/(\d+)\s*legend(?!\s*iv)/);
+    let iv100Count = getCount(/(\d+)\s*iv\s*100/);
+    let shinyLegendCount = getCount(/(\d+)\s*shiny\s*legend/);
+    let shadowLegendCount = getCount(/(\d+)\s*shadow\s*legend/);
+    let legendIv100Count = getCount(/(\d+)\s*legend\s*iv\s*100/);
+    
+    let a2TotalItems = shinyCount + legendCount + iv100Count + shinyLegendCount + shadowLegendCount + legendIv100Count;
+    // Ưu tiên dùng biến "Tổng Items" truyền vào từ JSON (nếu có)
+    if (parsedData && parsedData["Tổng Items"]) {
+        a2TotalItems = parseInt(parsedData["Tổng Items"], 10) || a2TotalItems;
+    }
+
+    // _base
+    let _base = 3 + (a2TotalItems - 5) * 0.1;
+
+    // _res1
+    let _res1 = _base + _bBonus + _cBonus + _dBonus + _bagBonus + _ubMythBonus;
+
+    // Các thành phần regex bổ sung cho _res2 và _ratio
+    let _textForRegex = _clean
+        .replace(/shiny legend/g, "shinyleg")
+        .replace(/shadow legend/g, "shadowleg")
+        .replace(/legend iv 100/g, "legendiv");
+    
+    const extractRegex = (regexStr) => {
+        let match = _textForRegex.match(new RegExp("(\\d+)\\s*" + regexStr + "\\b"));
+        return match ? parseInt(match[1], 10) : 0;
+    };
+
+    let _legend = extractRegex("legend");
+    let _shiny = extractRegex("shiny");
+    let _shinyLeg = extractRegex("shinyleg");
+    let _shadowLeg = extractRegex("shadowleg");
+
+    // _res2
+    let _res2_raw = 9.3 - ((59 - a2TotalItems) / 10) + ((_legend + _shinyLeg + _shadowLeg) / 10);
+    let _res2_adj = _res2_raw > 11 ? _res2_raw * 0.88 : _res2_raw;
+
+    // _ratio
+    let _ratio = 0;
+    if (_shiny === 0) {
+        _ratio = _legend > 0 ? 1 : 0;
+    } else {
+        _ratio = _legend / _shiny;
+    }
+
+    // Final result based on _ratio and IF logic
+    let finalValue = 0;
+    if (_ratio >= 0.5) {
+        finalValue = _res1;
+    } else {
+        finalValue = _res2_adj > _res1 ? _res1 : _res2_adj;
+    }
+
+    // ROUND(..., 1)
+    let rounded = Math.round(finalValue * 10) / 10;
+    return Number(Math.max(0, rounded).toFixed(2)).toString();
   }
 
   // ==========================================
