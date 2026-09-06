@@ -70,6 +70,7 @@ function runEldoradoAutomation(accountsInput, config) {
     let bodyRawText = lines.slice(2).join("\n");
 
     let data = {};
+    let lastKey = null;
     for (let i = 2; i < lines.length; i++) {
       let line = lines[i];
       let index = line.indexOf(":");
@@ -77,6 +78,13 @@ function runEldoradoAutomation(accountsInput, config) {
         let key = line.substring(0, index).trim();
         let val = line.substring(index + 1).trim();
         data[key] = val;
+        lastKey = key;
+      } else if (lastKey) {
+        if (line.startsWith(",")) {
+          data[lastKey] += line;
+        } else {
+          data[lastKey] += " " + line;
+        }
       }
     }
 
@@ -419,7 +427,7 @@ function runEldoradoAutomation(accountsInput, config) {
 
     // _res2
     let _res2_raw = 9.3 - ((59 - a2TotalItems) / 10) + ((_legend + _shinyLeg + _shadowLeg) / 10);
-    let _res2_adj = _res2_raw > 11 ? _res2_raw * 0.88 : _res2_raw;
+    let _res2_adj = _res2_raw > 11 ? _res2_raw * 0.898 : _res2_raw;
 
     // _ratio
     let _ratio = 0;
@@ -429,6 +437,38 @@ function runEldoradoAutomation(accountsInput, config) {
         _ratio = _legend / _shiny;
     }
 
+    // Tính thêm _megaBonus và _mythicalBonusExt từ extension.txt
+    let _megaBonus = 0;
+    let megaStr = parsedData ? parsedData["Quantity Mega Energy"] : undefined;
+    if (megaStr !== undefined) {
+        let megaEnergyCount = 0;
+        if (/^\d+$/.test(megaStr.trim())) {
+            megaEnergyCount = parseInt(megaStr.trim(), 10);
+        } else {
+            let matches = megaStr.match(/\(/g);
+            megaEnergyCount = matches ? matches.length : 0;
+        }
+        
+        if (megaEnergyCount === 0) _megaBonus = -0.4;
+        else if (megaEnergyCount >= 30) _megaBonus = 2.5;
+        else if (megaEnergyCount >= 24) _megaBonus = 2.0;
+        else if (megaEnergyCount >= 18) _megaBonus = 1.2;
+        else if (megaEnergyCount >= 12) _megaBonus = 0.3;
+        else if (megaEnergyCount >= 6) _megaBonus = 0.1;
+    }
+
+    let _mythicalBonusExt = 0;
+    let mythicalStr = parsedData ? parsedData["Quantity Mythical"] : undefined;
+    if (mythicalStr !== undefined) {
+        let mythicalCount = parseInt(mythicalStr, 10) || 0;
+        if (mythicalCount >= 50) _mythicalBonusExt = 1.0;
+        else if (mythicalCount >= 25) _mythicalBonusExt = 0.5;
+        else if (mythicalCount >= 20) _mythicalBonusExt = 0.4;
+        else if (mythicalCount >= 15) _mythicalBonusExt = 0.3;
+        else if (mythicalCount >= 10) _mythicalBonusExt = 0.2;
+        else if (mythicalCount >= 5) _mythicalBonusExt = 0.1;
+    }
+
     // Final result based on _ratio and IF logic
     let finalValue = 0;
     if (_ratio >= 0.5) {
@@ -436,6 +476,8 @@ function runEldoradoAutomation(accountsInput, config) {
     } else {
         finalValue = _res2_adj > _res1 ? _res1 : _res2_adj;
     }
+
+    finalValue += _megaBonus + _mythicalBonusExt;
 
     // ROUND(..., 1)
     let rounded = Math.round(finalValue * 10) / 10;
