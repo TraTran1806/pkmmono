@@ -133,7 +133,13 @@ function runEldoradoAutomation(accountsInput, config) {
   }
 
   function mapItems(raw_quantity) {
-    return "Other";
+    let qty = parseInt(raw_quantity) || 0;
+    if (qty >= 500) return "500+";
+    if (qty >= 400) return "400-499";
+    if (qty >= 300) return "300-399";
+    if (qty >= 200) return "200-299";
+    if (qty >= 100) return "100-199";
+    return "0-99";
   }
 
   function mapLegendaryPokemons(raw_quantity) {
