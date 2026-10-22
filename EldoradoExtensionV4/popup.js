@@ -4,7 +4,8 @@
 const APP_CONFIG = {
   delayImageUploadMs: 6000,        // Thời gian chờ upload ảnh xong trước khi nhấn Place offer
   delayBetweenAccountsMs: 8000,    // Thời gian nghỉ giữa các account để tránh bot
-  waitSuccessTimeoutMs: 30000      // Thời gian tối đa chờ trang web tạo offer thành công
+  waitSuccessTimeoutMs: 30000,     // Thời gian tối đa chờ trang web tạo offer thành công
+  fillOptionalDropdowns: true      // true: Vẫn chọn dropdown optional và điền input mới; false: Chỉ điền input bắt buộc, bỏ qua dropdown optional
 };
 
 document.getElementById("fillBtn").addEventListener("click", async () => {
@@ -547,6 +548,36 @@ function runEldoradoAutomation(accountsInput, config) {
   // ==========================================
   // 5. LOGIC ĐIỀN FORM VÀ UI NỔI
   // ==========================================
+  // --- HỖ TRỢ ĐIỀN INPUT NATIVE VÀ CHUẨN HÓA ---
+  function setNativeValue(element, value) {
+    const valueSetter = Object.getOwnPropertyDescriptor(element, "value")?.set;
+    const prototype = Object.getPrototypeOf(element);
+    const prototypeValueSetter = Object.getOwnPropertyDescriptor(prototype, "value")?.set;
+
+    if (prototypeValueSetter && valueSetter !== prototypeValueSetter) {
+      prototypeValueSetter.call(element, value);
+    } else if (valueSetter) {
+      valueSetter.call(element, value);
+    } else {
+      element.value = value;
+    }
+  }
+
+  // Chuẩn hóa chuỗi (bỏ dấu tiếng Việt/accent và đưa về chữ thường)
+  const normalizeText = (str) =>
+    (str || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+
+  // So khớp tên nhãn hỗ trợ số ít/số nhiều và không phân biệt hoa thường/dấu
+  function isNameMatch(text1, text2) {
+    const n1 = normalizeText(text1).replace(/:$/, "").trim();
+    const n2 = normalizeText(text2).replace(/:$/, "").trim();
+    if (n1 === n2) return true;
+    // Bỏ đuôi 's' để so khớp PokeCoins vs PokeCoin, Pokemons vs Pokemon
+    const s1 = n1.replace(/s$/, "");
+    const s2 = n2.replace(/s$/, "");
+    return s1 === s2;
+  }
+
   async function selectEldoradoDropdown(labelName, targetValue) {
     if (!targetValue) return;
 
@@ -555,28 +586,35 @@ function runEldoradoAutomation(accountsInput, config) {
     let matchedCombobox = null;
     let matchedSearchInput = null;
 
-    // Duyệt qua tất cả các span có text khớp với labelName
+    // 1. Duyệt qua tất cả các span có text khớp với labelName
     for (const span of allSpans) {
-      const text = span.textContent.trim();
-      if (text === labelName || text === labelName + ":") {
-        let parentElement = span.parentElement;
-        let combobox = null;
-        let searchInput = null;
+      if (isNameMatch(span.textContent, labelName)) {
+        // Tìm container chứa trường này: .relative (cho attributes) hoặc eld-original-email-dropdown
+        const container = span.closest(".relative, eld-original-email-dropdown, eld-offer-attributes-form > div");
+        if (!container) continue;
 
-        for (let i = 0; i < 6; i++) {
-          if (!parentElement) break;
-          combobox = parentElement.querySelector('div[role="combobox"]');
-          if (combobox) {
-            searchInput = parentElement.querySelector("input.search-input");
-            break;
-          }
-          parentElement = parentElement.parentElement;
-        }
+        // Chỉ chấp nhận container nào THỰC SỰ chứa eld-select-attribute-input hoặc eld-dropdown
+        // Tránh nhầm với ô numeric input có cùng tên nhãn (ví dụ PokeCoins có ô số đứng TRƯỚC ô dropdown)
+        const selectContainer = container.querySelector("eld-select-attribute-input, eld-dropdown");
+        if (!selectContainer) continue;
 
-        // Nếu span này nằm gần một combobox, đây chính xác là ô form cần điền!
+        const combobox = selectContainer.querySelector('div[role="combobox"]');
         if (combobox) {
           matchedCombobox = combobox;
-          matchedSearchInput = searchInput;
+          matchedSearchInput = selectContainer.querySelector("input.search-input");
+          break;
+        }
+      }
+    }
+
+    // 2. Fallback: tìm dropdown theo placeholder bên trong trigger
+    if (!matchedCombobox) {
+      const allDropdowns = Array.from(document.querySelectorAll("eld-dropdown"));
+      for (const dd of allDropdowns) {
+        const placeholderSpan = dd.querySelector(".text-input-text-placeholder");
+        if (placeholderSpan && isNameMatch(placeholderSpan.textContent, labelName)) {
+          matchedCombobox = dd.querySelector('div[role="combobox"]');
+          matchedSearchInput = dd.querySelector("input.search-input");
           break;
         }
       }
@@ -584,21 +622,74 @@ function runEldoradoAutomation(accountsInput, config) {
 
     if (matchedCombobox) {
       matchedCombobox.click();
-      await delay(400);
-      if (matchedSearchInput) {
-        matchedSearchInput.value = targetValue;
+
+      // Đợi danh sách options xuất hiện (tối đa 1.5s)
+      const eldDropdown = matchedCombobox.closest("eld-dropdown");
+      let options = [];
+      for (let attempt = 0; attempt < 10; attempt++) {
+        await delay(150);
+        options = eldDropdown
+          ? Array.from(eldDropdown.querySelectorAll(".dropdown-option, [role='option']"))
+          : [];
+        if (options.length === 0) {
+          options = Array.from(
+            document.querySelectorAll(".options-list .dropdown-option, div.dropdown-option, div[role='option']")
+          );
+        }
+        if (options.length > 0) break;
+      }
+
+      const normTarget = normalizeText(targetValue);
+
+      // 1. Thử tìm option khớp chính xác
+      let matchedOption = options.find((opt) => {
+        const text = normalizeText(opt.textContent);
+        return text === normTarget;
+      });
+
+      // 2. Thử tìm option chứa targetValue
+      if (!matchedOption) {
+        matchedOption = options.find((opt) => {
+          const text = normalizeText(opt.textContent);
+          return text.includes(normTarget) || normTarget.includes(text);
+        });
+      }
+
+      if (matchedOption) {
+        (matchedOption.querySelector("span") || matchedOption).click();
+        console.log(`Đã chọn dropdown [${labelName}]: ${targetValue}`);
+        await delay(300);
+      } else if (matchedSearchInput) {
+        // Fallback dùng search input nếu danh sách dài
+        matchedSearchInput.focus();
+        setNativeValue(matchedSearchInput, targetValue);
         matchedSearchInput.dispatchEvent(new Event("input", { bubbles: true }));
         await delay(300);
+
+        const refreshedOptions = eldDropdown
+          ? Array.from(eldDropdown.querySelectorAll(".dropdown-option, [role='option']"))
+          : Array.from(document.querySelectorAll(".options-list .dropdown-option, div.dropdown-option"));
+
+        const secondMatch = refreshedOptions.find((opt) => {
+          const text = normalizeText(opt.textContent);
+          return text === normTarget || text.includes(normTarget) || normTarget.includes(text);
+        });
+
+        if (secondMatch) {
+          (secondMatch.querySelector("span") || secondMatch).click();
+          console.log(`Đã chọn dropdown (sau khi search) [${labelName}]: ${targetValue}`);
+        } else {
+          console.warn(`Không tìm thấy option [${targetValue}] trong dropdown [${labelName}]`);
+          matchedCombobox.click(); // đóng lại dropdown
+        }
+        await delay(300);
+      } else {
+        console.warn(`Không tìm thấy option [${targetValue}] trong dropdown [${labelName}]`);
+        matchedCombobox.click();
+        await delay(300);
       }
-      const options = Array.from(
-        document.querySelectorAll("div.dropdown-option"),
-      );
-      const matchedOption = options.find(
-        (opt) => opt.textContent.trim() === targetValue,
-      );
-      if (matchedOption) matchedOption.click();
-      else combobox.click();
-      await delay(300);
+    } else {
+      console.warn(`Không tìm thấy combobox cho dropdown: ${labelName}`);
     }
   }
 
@@ -673,35 +764,141 @@ function runEldoradoAutomation(accountsInput, config) {
     }
   }
 
+  // Điền ô numeric input trong form attributes
+  async function fillEldoradoNumericInput(attributeName, targetValue) {
+    if (targetValue === undefined || targetValue === null || targetValue === "") return;
+
+    let input = null;
+
+    // 1. Cố gắng tìm bằng placeholder chính xác
+    input = document.querySelector(`input[placeholder="Enter amount of ${attributeName}"]`);
+
+    // 2. Tìm theo nhãn (span) nằm trong eld-offer-attributes-form
+    if (!input) {
+      const allSpans = Array.from(document.querySelectorAll("eld-offer-attributes-form span"));
+      for (const span of allSpans) {
+        if (isNameMatch(span.textContent, attributeName)) {
+          let parent = span.parentElement;
+          for (let i = 0; i < 6; i++) {
+            if (!parent) break;
+            const numInput = parent.querySelector("eld-numeric-attribute-input input, eld-numeric-input input");
+            if (numInput) {
+              input = numInput;
+              break;
+            }
+            parent = parent.parentElement;
+          }
+          if (input) break;
+        }
+      }
+    }
+
+    // 3. Fallback: tìm trong các input của eld-numeric-attribute-input có placeholder chứa attributeName
+    if (!input) {
+      const allNumInputs = Array.from(
+        document.querySelectorAll("eld-offer-attributes-form eld-numeric-attribute-input input, eld-numeric-input input")
+      );
+      input = allNumInputs.find((inp) => {
+        const ph = (inp.getAttribute("placeholder") || "").replace("Enter amount of", "").trim();
+        return isNameMatch(ph, attributeName);
+      });
+    }
+
+    if (input) {
+      input.focus();
+      setNativeValue(input, targetValue.toString());
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+      input.dispatchEvent(new Event("blur", { bubbles: true }));
+      await delay(200);
+      console.log(`Đã điền numeric input [${attributeName}]: ${targetValue}`);
+    } else {
+      console.warn(`Không tìm thấy numeric input cho: ${attributeName}`);
+    }
+  }
+
+  // Định dạng Stardust theo đơn vị M (ví dụ: 9M Stardust -> 9)
+  function formatStardustMillion(rawAmount, title) {
+    if (title) {
+      let m = title.match(/(\d+(?:\.\d+)?)\s*M\s*stardust/i);
+      if (m) return m[1];
+    }
+    let amt = parseInt(rawAmount, 10) || 0;
+    let val = amt / 1000000;
+    if (val >= 1) {
+      return Math.floor(val).toString();
+    }
+    return Number(val.toFixed(2)).toString();
+  }
+
+  // Định dạng theo đơn vị K (ví dụ: 1000 -> 1, 80 -> 0.08)
+  function formatKValue(rawAmount) {
+    let amt = parseInt(rawAmount, 10) || 0;
+    let val = amt / 1000;
+    return Number(val.toFixed(2)).toString();
+  }
+
   async function runAutoFillForm() {
     const rawData = parsed.data;
 
-    // Dropdowns
-    await selectEldoradoDropdown("Level", mapLevel(rawData["Level"]));
+    // 1. Dropdowns Optional (chỉ chọn nếu fillOptionalDropdowns = true)
+    if (config && config.fillOptionalDropdowns !== false) {
+      await selectEldoradoDropdown("Level", mapLevel(rawData["Level"]));
+      await selectEldoradoDropdown("Items", mapItems(rawData["Max Bag Items"] || rawData["Bag Items"]));
+      await selectEldoradoDropdown(
+        "Legendary Pokemons",
+        mapLegendaryPokemons(rawData["Quantity Legend Pokemon"]),
+      );
+      await selectEldoradoDropdown(
+        "Shiny Pokemons",
+        mapShinyPokemons(rawData["Quantity Shiny"]),
+      );
+      await selectEldoradoDropdown(
+        "Mythical Pokémons",
+        mapMythicalPokemons(rawData["Quantity Mythical"]),
+      );
+      await selectEldoradoDropdown("Stardust", mapStardust(rawData["Stardust"]));
+      await selectEldoradoDropdown(
+        "Hundo Pokemons",
+        mapHundoPokemons(rawData["Quantity IV 100% Pokemon"]),
+      );
+      await selectEldoradoDropdown(
+        "PokeCoins",
+        mapPokeCoins(rawData["Pokecoin"] || rawData["PokeCoins"]),
+      );
+    }
+
+    // 2. Dropdowns Bắt buộc (không có ô numeric tương ứng)
     await selectEldoradoDropdown("Team", mapTeam(rawData["Team"]));
-    await selectEldoradoDropdown("Items", mapItems(rawData["Max Bag Items"]));
-    await selectEldoradoDropdown(
-      "Legendary Pokemons",
-      mapLegendaryPokemons(rawData["Quantity Legend Pokemon"]),
-    );
-    await selectEldoradoDropdown(
-      "Shiny Pokemons",
-      mapShinyPokemons(rawData["Quantity Shiny"]),
-    );
-    await selectEldoradoDropdown(
-      "Mythical Pokémons",
-      mapMythicalPokemons(rawData["Quantity Mythical"]),
-    );
-    await selectEldoradoDropdown("Stardust", mapStardust(rawData["Stardust"]));
-    await selectEldoradoDropdown(
-      "Hundo Pokemons",
-      mapHundoPokemons(rawData["Quantity IV 100% Pokemon"]),
-    );
-    await selectEldoradoDropdown(
-      "PokeCoins",
-      mapPokeCoins(rawData["Pokecoin"]),
-    );
     await selectEldoradoDropdown("Original email", mapOriginalEmail());
+
+    // 3. Numeric Inputs Bắt buộc trong Offer Details
+    const levelVal = parseInt(rawData["Level"], 10) || 0;
+    await fillEldoradoNumericInput("Level", levelVal);
+
+    const hundoVal = parseInt(rawData["Quantity IV 100% Pokemon"], 10) || 0;
+    await fillEldoradoNumericInput("Hundo Pokemons", hundoVal);
+
+    const legendVal = parseInt(rawData["Quantity Legend Pokemon"], 10) || 0;
+    await fillEldoradoNumericInput("Legendary Pokemons", legendVal);
+
+    const shinyVal = parseInt(rawData["Quantity Shiny"], 10) || 0;
+    await fillEldoradoNumericInput("Shiny Pokemons", shinyVal);
+
+    const mythicalVal = parseInt(rawData["Quantity Mythical"], 10) || 0;
+    await fillEldoradoNumericInput("Mythical Pokemons", mythicalVal);
+
+    // Items (đơn vị K: vd 1000 items -> 1)
+    const itemsVal = formatKValue(rawData["Max Bag Items"] || rawData["Bag Items"]);
+    await fillEldoradoNumericInput("Items", itemsVal);
+
+    // PokeCoins (đơn vị K: vd 80 -> 0.08)
+    const coinsVal = formatKValue(rawData["Pokecoin"] || rawData["PokeCoins"]);
+    await fillEldoradoNumericInput("PokeCoins", coinsVal);
+
+    // Stardust (đơn vị M: vd 9M -> 9)
+    const stardustVal = formatStardustMillion(rawData["Stardust"], parsed.title);
+    await fillEldoradoNumericInput("Stardust", stardustVal);
 
     // Title
     const titleTextarea = document.querySelector('eld-textarea[aria-label="Offer title"] textarea');
@@ -797,6 +994,7 @@ function runEldoradoAutomation(accountsInput, config) {
 
       const isSuccess = await executeNavigationFlow();
       if (isSuccess) {
+        await delay(500);
         await runAutoFillForm();
 
         // Chờ hình ảnh upload xong
