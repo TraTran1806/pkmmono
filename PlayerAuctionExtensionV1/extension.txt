@@ -1,0 +1,31 @@
+alex29042p
+Level 70, 419 Pokemon, 133 Shiny, 25 Legend, 13 IV 100, 2 Shiny Legend, 7 Shadow Legend, Bag Items 1000, 9M Stardust
+Level: 70
+Team: Mystic (Blue)
+Remaining name change: 3
+Can be change email: Yes
+Can be change team: Yes
+Can be change Gender: Yes
+Method Login: Gmail/Pokemon Trainer Club( PTC) 
+Mythical IV 100: []
+Ultra Beasts IV 100: []
+Legend IV 100: []
+Shiny Legend IV 100: []
+Shadow Legend IV 100: []
+Purify Legend IV 100: []
+Max Bag Items: 1000
+Max Pokemon Storage: 450
+Stardust: 9073501
+Pokecoin: 80
+Quantity Pokemon: 419
+Quantity IV 100% Pokemon: 13
+Quantity Legend Pokemon: 25
+Quantity Ultra Beasts: 0
+Quantity Mythical: 4
+Quantity Shiny: 133
+Quantity Shiny Legend: 2
+Quantity Shadow Legend: 7
+Create Date: 2025-05-01
+Pokedex: 590
+Quantity Mega Energy: Pidgeot(225), Venusaur(10), Charizard(10), Diancie(400), Beedrill(175)
+

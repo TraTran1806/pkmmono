@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="vi">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <div class="container">
+      <div class="header">
+        <h3>PlayerAuctions Filler <span class="badge">V1</span></h3>
+      </div>
+      <p class="instructions">Dán danh sách ID|username vào đây (mỗi dòng 1 account):</p>
+      <textarea
+        id="dataInput"
+        rows="7"
+        placeholder="Ví dụ:&#10;4170|alex29042p&#10;3019|user2"
+      ></textarea>
+
+      <div class="settings-toggle" id="settingsToggle">
+        <span>⚙ Cấu hình nâng cao</span>
+        <span id="toggleIcon">▼</span>
+      </div>
+
+      <div class="settings-panel" id="settingsPanel">
+        <div class="setting-item">
+          <label for="cfgCharacterName">Character name:</label>
+          <input type="text" id="cfgCharacterName" value="Something" />
+        </div>
+        <div class="setting-item">
+          <label for="cfgFirstName">First name:</label>
+          <input type="text" id="cfgFirstName" value="Tra" />
+        </div>
+        <div class="setting-item">
+          <label for="cfgLastName">Last name:</label>
+          <input type="text" id="cfgLastName" value="Tran" />
+        </div>
+        <div class="setting-item">
+          <label for="cfgPhone">Phone with area code:</label>
+          <input type="text" id="cfgPhone" value="0358755918" />
+        </div>
+        <div class="setting-item">
+          <label for="cfgEmail">Email:</label>
+          <input type="text" id="cfgEmail" value="trapkm10@gmail.com" />
+        </div>
+        <div class="setting-item">
+          <label for="cfgCity">City:</label>
+          <input type="text" id="cfgCity" value="Hồ Chí Minh" />
+        </div>
+        <div class="setting-item">
+          <label for="cfgCountry">Country:</label>
+          <input type="text" id="cfgCountry" value="Vietnam" />
+        </div>
+        <div class="setting-item">
+          <label for="cfgPassword">Mật khẩu giao acc:</label>
+          <input type="text" id="cfgPassword" value="Teamtoi273@" />
+        </div>
+        <div class="setting-item">
+          <label for="cfgServer">Server:</label>
+          <input type="text" id="cfgServer" value="Main Server" />
+        </div>
+        <div class="setting-item">
+          <label for="cfgProtection">After-Sale Protection:</label>
+          <select id="cfgProtection">
+            <option value="None" selected>None</option>
+            <option value="7 Days">7 Days</option>
+            <option value="14 Days">14 Days</option>
+            <option value="30 Days">30 Days</option>
+          </select>
+        </div>
+        <div class="setting-item">
+          <label for="cfgDuration">Offer Duration:</label>
+          <select id="cfgDuration">
+            <option value="30 Days" selected>30 Days</option>
+            <option value="14 Days">14 Days</option>
+            <option value="7 Days">7 Days</option>
+            <option value="3 Days">3 Days</option>
+          </select>
+        </div>
+        <div class="setting-item">
+          <label for="cfgImageMethod">Chèn ảnh Description:</label>
+          <select id="cfgImageMethod">
+            <option value="gallery" selected>Upload Gallery CDN (Chuẩn)</option>
+            <option value="base64">Nhúng Base64 trực tiếp</option>
+          </select>
+        </div>
+        <div class="setting-item">
+          <label for="cfgDelayRender">Chờ TinyMCE render (s):</label>
+          <input type="number" id="cfgDelayRender" value="3" min="1" max="30" />
+        </div>
+        <div class="setting-item">
+          <label for="cfgDelayAcc">Nghỉ giữa các acc (s):</label>
+          <input type="number" id="cfgDelayAcc" value="8" min="2" max="60" />
+        </div>
+      </div>
+
+      <button id="fillBtn" class="primary-btn">Điền Form Tự Động</button>
+      <div id="statusBox" class="status-box"></div>
+      <div class="footer-tip">Local Server 8080 đang chạy để nhúng hình ảnh vào Description</div>
+    </div>
+    <script src="popup.js"></script>
+  </body>
+</html>
