@@ -25,7 +25,10 @@ Extension tự động điền form và tạo offer bán tài khoản **Pokémon
    - **Extra instruction:** Để trống theo yêu cầu.
    - **Cover Image:** Để trống, hoàn toàn không xử lý upload ảnh bìa theo yêu cầu.
    - **Server:** Tự động chọn **Main Server** qua dropdown `nz-select`.
-   - **Price:** Tự động tính giá chuẩn theo công thức định giá Pokémon Go kế thừa từ `EldoradoExtensionV4`.
+   - **Title & Price linh hoạt:**
+     - **Title mặc định tự ghép**: Nhập dạng `4428|david34815p|18.9` -> Title tự động ghép `#4428 <Title từ extension.txt>`.
+     - **Title chỉnh sửa thủ công**: Nhập dạng `#4428 Level 70, 380 Pokemon...|david34815p|18.9` -> Extension giữ nguyên 100% Title bạn đã chỉnh sửa thủ công.
+     - **Price**: Ưu tiên lấy giá tùy chỉnh ở phần thứ 3 (ví dụ `18.9`), nếu không có sẽ tự tính theo công thức chuẩn.
    - **After-Sale Protection:** Mặc định chọn **None**.
    - **Delivery Mode:** Tự động đảm bảo chọn tab **Automatic Delivery** (`Standard ID`, Username, Password mặc định `Teamtoi273@`).
    - **Duration & Agreement:** Thời hạn `30 Days` và tự động tích đồng ý điều khoản `Secure Seller Delivery Agreement`.

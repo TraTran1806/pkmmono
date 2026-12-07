@@ -289,5 +289,28 @@
         } catch (e) {}
       }, 150);
     }
+
+    // -------------------------------------------------------------
+    // ACTION 5: CHỌN GAME POKÉMON GO TRONG MAIN CONTEXT
+    // -------------------------------------------------------------
+    if (action === "SELECT_GAME") {
+      try {
+        const allBtns = Array.from(document.querySelectorAll(
+          "ngb-typeahead-window button, button[id*='ngb-typeahead'], .dropdown-item"
+        ));
+        const pkmBtn = allBtns.find((b) => {
+          const txt = (b.textContent || "").toLowerCase().replace(/é/g, "e").trim();
+          return txt === "pokemon go";
+        });
+        if (pkmBtn) {
+          console.log("[PA Main World] Đang click chọn Pokémon Go từ Main World...");
+          pkmBtn.click();
+          const hl = pkmBtn.querySelector("ngb-highlight");
+          if (hl) hl.click();
+        }
+      } catch (err) {
+        console.warn("[PA Main World] Lỗi SELECT_GAME:", err);
+      }
+    }
   });
 })();

@@ -2,7 +2,8 @@
 // THÔNG SỐ CẤU HÌNH THỜI GIAN (ĐƠN VỊ: MILLISECONDS - 1000 = 1s)
 // ==========================================
 const APP_CONFIG = {
-  delayImageUploadMs: 6000,        // Thời gian chờ upload ảnh xong trước khi nhấn Place offer
+  maxWaitImageUploadMs: 60000,     // Thời gian chờ tối đa upload ảnh hoàn tất (tự động phát hiện khi ảnh upload xong)
+  delayImageUploadMs: 60000,       // Alias giữ tương thích ngược
   delayBetweenAccountsMs: 8000,    // Thời gian nghỉ giữa các account để tránh bot
   waitSuccessTimeoutMs: 30000,     // Thời gian tối đa chờ trang web tạo offer thành công
   fillOptionalDropdowns: true      // true: Vẫn chọn dropdown optional và điền input mới; false: Chỉ điền input bắt buộc, bỏ qua dropdown optional
@@ -21,20 +22,53 @@ document.getElementById("fillBtn").addEventListener("click", async () => {
   let accounts = [];
 
   for (let line of lines) {
-    let parts = line.split("|");
+    let parts = line.split("|").map(p => p.trim());
     let sheetId = "";
     let username = "";
-    if (parts.length === 2) {
-      sheetId = parts[0].trim();
-      // Đảm bảo ID luôn có 4 chữ số (ví dụ: 3 -> 0003, 123 -> 0123)
-      if (/^\d+$/.test(sheetId)) {
-        sheetId = sheetId.padStart(4, '0');
+    let customPrice = "";
+    let customTitle = "";
+
+    if (parts.length >= 3) {
+      // Dạng 3 phần: [sheetId HOẶC customTitle] | username | price
+      // Ví dụ 1: 4428|david34815p|18.9
+      // Ví dụ 2: #4428 Level 70, 380 Pokemon, 129 Shiny...|david34815p|18.9
+      const firstPart = parts[0];
+      username = parts[1];
+      customPrice = parts[2].replace("$", "").replace(",", ".").trim();
+
+      if (firstPart.includes(" ")) {
+        // Có khoảng trắng -> là Custom Title hoàn chỉnh do người dùng nhập thủ công
+        customTitle = firstPart;
+        const m = firstPart.match(/^#?(\d+)/);
+        if (m) sheetId = m[1].padStart(4, "0");
+      } else {
+        // Không có khoảng trắng -> là ID thuần túy để tự động ghép title
+        sheetId = firstPart.replace(/^#/, "");
+        if (/^\d+$/.test(sheetId)) {
+          sheetId = sheetId.padStart(4, "0");
+        }
       }
-      username = parts[1].trim();
+    } else if (parts.length === 2) {
+      // Dạng 2 phần: [sheetId HOẶC customTitle] | username
+      // Ví dụ 1: 4428|david34815p
+      // Ví dụ 2: #4428 Level 70, 380 Pokemon, 129 Shiny...|david34815p
+      const firstPart = parts[0];
+      username = parts[1];
+
+      if (firstPart.includes(" ")) {
+        customTitle = firstPart;
+        const m = firstPart.match(/^#?(\d+)/);
+        if (m) sheetId = m[1].padStart(4, "0");
+      } else {
+        sheetId = firstPart.replace(/^#/, "");
+        if (/^\d+$/.test(sheetId)) {
+          sheetId = sheetId.padStart(4, "0");
+        }
+      }
     } else {
       username = line;
     }
-    accounts.push({ username, sheetId });
+    accounts.push({ username, sheetId, customPrice, customTitle });
   }
 
   chrome.scripting.executeScript({
@@ -50,6 +84,8 @@ document.getElementById("fillBtn").addEventListener("click", async () => {
 function runEldoradoAutomation(accountsInput, config) {
   let parsed = null;
   let currentSheetId = "";
+  let currentCustomPrice = "";
+  let currentCustomTitle = "";
   // ==========================================
   // 1. TRÍCH XUẤT 3 THÀNH PHẦN (USERNAME, TITLE, BODY)
   // ==========================================
@@ -494,55 +530,174 @@ function runEldoradoAutomation(accountsInput, config) {
   // ==========================================
   // 4. LUỒNG TỰ ĐỘNG CHUYỂN TRANG
   // ==========================================
+  // Hỗ trợ click phần tử chuẩn xác cho Single Page Application (Angular)
+  const clickElement = (el) => {
+    if (!el) return;
+    try { el.focus(); } catch (e) {}
+    try {
+      el.click();
+    } catch (e) {
+      const span = el.querySelector("span") || el;
+      span.click();
+    }
+    try {
+      el.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, view: window }));
+    } catch (e) {}
+  };
+
+  // Kiểm tra xem trang tạo offer đã hiển thị sẵn sàng chưa (hỗ trợ cả UI cũ và UI mới)
+  function isOfferFormReady() {
+    return !!(
+      document.querySelector("eld-account-offer-form") ||
+      document.querySelector("eld-account-offer-create-page") ||
+      document.querySelector('button[aria-label="Place offer"]') ||
+      document.querySelector('textarea[aria-labelledby="offer-description-label"]') ||
+      document.querySelector('textarea[data-testid="offer-edit-page-description-textarea-6ZVk"]') ||
+      document.querySelector('textarea[aria-labelledby="offer-title-label"]') ||
+      (document.querySelector('input[placeholder="Price"]') && window.location.pathname.includes("/sell/offer/Account"))
+    );
+  }
+
   async function executeNavigationFlow() {
-    const newOfferBtn = document.querySelector(
-      'a[data-testid="order-page-create-new-offer-button-Nax2"]',
-    );
-    if (newOfferBtn) {
-      newOfferBtn.click();
-      await delay(500);
+    console.log("Bắt đầu kiểm tra và điều hướng tới trang tạo offer...");
+
+    // 0. Nếu đã ở sẵn trang tạo offer thì không cần điều hướng lại!
+    if (isOfferFormReady()) {
+      console.log("Trang tạo offer đã ở trạng thái sẵn sàng!");
+      return true;
     }
-    const accountCategory = await waitForElement(
-      'a[href="/sell/offer/Account"]',
-    );
-    if (accountCategory) {
-      accountCategory.click();
-      await delay(500);
+
+    // 1. Nếu đang ở màn hình Dashboard (/dashboard/offers hoặc có component eld-dashboard-offers-page)
+    const onDashboard =
+      document.querySelector("eld-dashboard-offers-page, eld-dashboard-offers-list") ||
+      window.location.pathname.includes("/dashboard/offers") ||
+      window.location.pathname.endsWith("/offers");
+
+    if (onDashboard) {
+      console.log("Đang ở màn hình Offers Dashboard, tìm nút New Offer...");
+      const newOfferBtn = document.querySelector(
+        'a[data-testid="order-page-create-new-offer-button-Nax2"], [datatestid="order-page-create-new-offer-button-Nax2"] a, eld-button-link[text="New Offer"] a, a[aria-label="New Offer"], a[href="/sell"]'
+      );
+      if (newOfferBtn) {
+        console.log("Đã tìm thấy nút New Offer, đang click...");
+        clickElement(newOfferBtn);
+        await delay(1000);
+      } else {
+        console.warn("Không tìm thấy nút New Offer trên dashboard!");
+      }
     }
+
+    // 2. Chờ và click chọn danh mục 'Account' trên trang /sell
+    // Chỉ tìm nếu chưa vào tới /sell/offer/Account và form chưa sẵn sàng
+    if (!window.location.pathname.includes("/sell/offer/Account") && !isOfferFormReady()) {
+      console.log("Đang chờ chọn danh mục Account trên trang /sell...");
+      let accountCategory = await waitForElement(
+        'a[href="/sell/offer/Account"], a[href$="/sell/offer/Account"], a[href*="/sell/offer/Account"]:not([aria-label="Back"]), [routerlink*="/sell/offer/Account"]',
+        5000
+      );
+      if (accountCategory) {
+        console.log("Đã tìm thấy danh mục Account, đang click...");
+        clickElement(accountCategory);
+        await delay(1000);
+      } else {
+        console.warn("Không tìm thấy link danh mục Account trên trang /sell.");
+      }
+    }
+
+    // 3. Nếu đã vào tới trang tạo offer rồi thì kết thúc sớm
+    if (isOfferFormReady()) {
+      console.log("Trang tạo offer đã hiển thị sau khi chọn danh mục Account!");
+      return true;
+    }
+
+    // 4. Nếu đang ở trang chọn game (/sell/offer/Account)
+    // Kiểm tra dropdown chọn Game (gameId)
     const combobox = await waitForElement(
-      'eld-dropdown[formcontrolname="gameId"] div[role="combobox"]',
+      'eld-dropdown[formcontrolname="gameId"] div[role="combobox"], eld-dropdown[labelledby*="game" i] div[role="combobox"], eld-dropdown div[role="combobox"], div[role="combobox"]',
+      5000
     );
+
     if (combobox) {
-      combobox.click();
-      await delay(500);
-      const searchInput = document.querySelector("input.search-input");
-      if (searchInput) {
-        searchInput.value = "Pokemon Go";
-        searchInput.dispatchEvent(new Event("input", { bubbles: true }));
+      const currentVal = (combobox.textContent || "").trim();
+      if (!currentVal.toLowerCase().includes("pokemon go")) {
+        console.log("Đang mở dropdown chọn Game (Pokemon Go)...");
+        clickElement(combobox);
         await delay(500);
-      }
-      const options = Array.from(
-        document.querySelectorAll("div.dropdown-option"),
-      );
-      const pogoOption = options.find((opt) =>
-        opt.textContent.trim().includes("Pokemon Go"),
-      );
-      if (pogoOption) {
-        pogoOption.click();
-        await delay(800);
+
+        let searchInput = document.querySelector("input.search-input");
+        if (!searchInput) {
+          searchInput = combobox.querySelector("input") || combobox.parentElement.querySelector("input.search-input");
+        }
+        if (searchInput) {
+          searchInput.focus();
+          setNativeValue(searchInput, "Pokemon Go");
+          searchInput.value = "Pokemon Go";
+          searchInput.dispatchEvent(new Event("input", { bubbles: true }));
+          searchInput.dispatchEvent(new Event("change", { bubbles: true }));
+          await delay(600);
+        }
+
+        const options = Array.from(
+          document.querySelectorAll("div.dropdown-option, [role='option'], .option-content")
+        );
+        const pogoOption = options.find((opt) =>
+          opt.textContent.trim().toLowerCase().includes("pokemon go")
+        );
+        if (pogoOption) {
+          console.log("Đã tìm thấy option Pokemon Go, đang click chọn...");
+          clickElement(pogoOption);
+          await delay(800);
+        } else {
+          console.warn("Không tìm thấy option Pokemon Go trong danh sách dropdown!");
+        }
+      } else {
+        console.log("Game Pokemon Go đã được chọn trong dropdown.");
       }
     }
-    const nextBtn = await waitForElement(
-      "div.next-button a.button__primary:not(.button__disabled)",
-    );
+
+    // 5. Click nút Next để vào trang điền form offer
+    const findNextBtn = () => {
+      const candidates = Array.from(
+        document.querySelectorAll(
+          'eld-button[text="Next"] button, eld-button-link[text="Next"] a, button[aria-label="Next"], a[aria-label="Next"], div.next-button a, div.next-button button, .button__primary'
+        )
+      );
+      return candidates.find(b => {
+        if (isButtonDisabled(b)) return false;
+        const txt = (b.textContent || "").trim().toLowerCase();
+        const aria = (b.getAttribute("aria-label") || "").trim().toLowerCase();
+        return (txt === "next" || aria === "next" || txt.startsWith("next")) && !txt.includes("place offer");
+      });
+    };
+
+    let nextBtn = findNextBtn();
+    if (!nextBtn) {
+      const waitStart = Date.now();
+      while (Date.now() - waitStart < 4000) {
+        await delay(300);
+        nextBtn = findNextBtn();
+        if (nextBtn) break;
+      }
+    }
+
     if (nextBtn) {
-      nextBtn.click();
+      console.log("Đang click nút Next...");
+      clickElement(nextBtn);
+      await delay(1000);
     }
-    const formReady = await waitForElement(
-      'textarea[data-testid="offer-edit-page-description-textarea-6ZVk"]',
-      10000,
-    );
-    return !!formReady;
+
+    // 6. Chờ form tạo offer hiển thị hoàn chỉnh (tối đa 15s)
+    const startTime = Date.now();
+    while (Date.now() - startTime < 15000) {
+      if (isOfferFormReady()) {
+        console.log("Đã phát hiện form tạo offer sau khi điều hướng!");
+        return true;
+      }
+      await delay(400);
+    }
+
+    console.warn("Không phát hiện được form tạo offer sau thời gian chờ.");
+    return false;
   }
 
   // ==========================================
@@ -581,33 +736,42 @@ function runEldoradoAutomation(accountsInput, config) {
   async function selectEldoradoDropdown(labelName, targetValue) {
     if (!targetValue) return;
 
-    const allSpans = Array.from(document.querySelectorAll("span"));
-
     let matchedCombobox = null;
     let matchedSearchInput = null;
 
-    // 1. Duyệt qua tất cả các span có text khớp với labelName
-    for (const span of allSpans) {
-      if (isNameMatch(span.textContent, labelName)) {
-        // Tìm container chứa trường này: .relative (cho attributes) hoặc eld-original-email-dropdown
-        const container = span.closest(".relative, eld-original-email-dropdown, eld-offer-attributes-form > div");
-        if (!container) continue;
+    // 1. Tìm theo nhãn (label hoặc span) kết hợp aria-labelledby / labelledby (chuẩn xác nhất cho UI mới)
+    const allLabels = Array.from(document.querySelectorAll("label, span"));
+    for (const lbl of allLabels) {
+      if (isNameMatch(lbl.textContent, labelName)) {
+        // Nếu label có id (ví dụ: attribute-pokemon-go-pokecoinss-label, original-email-label)
+        if (lbl.id) {
+          const cb = document.querySelector(
+            `div[role="combobox"][aria-labelledby*="${lbl.id}"], eld-dropdown[labelledby*="${lbl.id}"] div[role="combobox"]`
+          );
+          if (cb) {
+            matchedCombobox = cb;
+            matchedSearchInput = cb.querySelector("input.search-input") || cb.parentElement.querySelector("input.search-input");
+            break;
+          }
+        }
 
-        // Chỉ chấp nhận container nào THỰC SỰ chứa eld-select-attribute-input hoặc eld-dropdown
-        // Tránh nhầm với ô numeric input có cùng tên nhãn (ví dụ PokeCoins có ô số đứng TRƯỚC ô dropdown)
-        const selectContainer = container.querySelector("eld-select-attribute-input, eld-dropdown");
-        if (!selectContainer) continue;
-
-        const combobox = selectContainer.querySelector('div[role="combobox"]');
-        if (combobox) {
-          matchedCombobox = combobox;
-          matchedSearchInput = selectContainer.querySelector("input.search-input");
-          break;
+        // Tìm trong vùng container chứa nhãn đó (.relative hoặc div của eld-form-section-content)
+        const container = lbl.closest("div, eld-form-section-content > div, .relative, eld-original-email-dropdown");
+        if (container) {
+          const selectContainer = container.querySelector("eld-select-attribute-input, eld-dropdown");
+          if (selectContainer) {
+            const cb = selectContainer.querySelector('div[role="combobox"]');
+            if (cb) {
+              matchedCombobox = cb;
+              matchedSearchInput = selectContainer.querySelector("input.search-input");
+              break;
+            }
+          }
         }
       }
     }
 
-    // 2. Fallback: tìm dropdown theo placeholder bên trong trigger
+    // 2. Fallback: tìm theo placeholder text bên trong trigger của eld-dropdown
     if (!matchedCombobox) {
       const allDropdowns = Array.from(document.querySelectorAll("eld-dropdown"));
       for (const dd of allDropdowns) {
@@ -616,6 +780,19 @@ function runEldoradoAutomation(accountsInput, config) {
           matchedCombobox = dd.querySelector('div[role="combobox"]');
           matchedSearchInput = dd.querySelector("input.search-input");
           break;
+        }
+      }
+    }
+
+    // 3. Fallback đặc biệt cho Original email (UI mới: original-email-label)
+    if (!matchedCombobox && isNameMatch(labelName, "Original email")) {
+      const emailDd = document.querySelector(
+        'eld-dropdown[labelledby="original-email-label"], eld-dropdown[aria-labelledby="original-email-label"], [aria-labelledby*="original-email" i]'
+      );
+      if (emailDd) {
+        matchedCombobox = emailDd.matches('div[role="combobox"]') ? emailDd : emailDd.querySelector('div[role="combobox"]');
+        if (matchedCombobox) {
+          matchedSearchInput = matchedCombobox.querySelector("input.search-input");
         }
       }
     }
@@ -658,6 +835,9 @@ function runEldoradoAutomation(accountsInput, config) {
       if (matchedOption) {
         (matchedOption.querySelector("span") || matchedOption).click();
         console.log(`Đã chọn dropdown [${labelName}]: ${targetValue}`);
+        if (matchedSearchInput) {
+          try { matchedSearchInput.blur(); } catch (e) {}
+        }
         await delay(300);
       } else if (matchedSearchInput) {
         // Fallback dùng search input nếu danh sách dài
@@ -682,10 +862,14 @@ function runEldoradoAutomation(accountsInput, config) {
           console.warn(`Không tìm thấy option [${targetValue}] trong dropdown [${labelName}]`);
           matchedCombobox.click(); // đóng lại dropdown
         }
+        try { matchedSearchInput.blur(); } catch (e) {}
         await delay(300);
       } else {
         console.warn(`Không tìm thấy option [${targetValue}] trong dropdown [${labelName}]`);
         matchedCombobox.click();
+        if (matchedSearchInput) {
+          try { matchedSearchInput.blur(); } catch (e) {}
+        }
         await delay(300);
       }
     } else {
@@ -694,11 +878,23 @@ function runEldoradoAutomation(accountsInput, config) {
   }
 
   async function autoCheckTerms() {
+    // 1. Selector cũ qua aria-label
     const termsCheckboxes = ["Terms of Service", "Seller Rules"];
     for (const label of termsCheckboxes) {
       const checkbox = document.querySelector(`input[aria-label="${label}"]`);
       if (checkbox && !checkbox.checked) {
         checkbox.click();
+        await delay(200);
+      }
+    }
+
+    // 2. Selector mới cho form mới (eld-checkbox)
+    const eldCheckboxes = Array.from(
+      document.querySelectorAll("eld-checkbox input[type='checkbox'], .checkbox-container input[type='checkbox']")
+    );
+    for (const cb of eldCheckboxes) {
+      if (!cb.checked) {
+        cb.click();
         await delay(200);
       }
     }
@@ -737,15 +933,21 @@ function runEldoradoAutomation(accountsInput, config) {
           const blob = await response.blob();
           const file = new File([blob], name, { type: blob.type || "image/png" });
           dataTransfer.items.add(file);
+          console.log(`[Upload Image] Đã tải ${name} (${(blob.size / 1024).toFixed(1)} KB) từ localhost:8080`);
         } else {
-          console.warn("Không tìm thấy ảnh:", url);
+          console.warn("[Upload Image] Không tìm thấy ảnh:", url);
         }
       } catch (e) {
-        console.error("Lỗi khi tải ảnh:", name, e);
+        console.error("[Upload Image] Lỗi khi tải ảnh:", name, e);
       }
     }
 
-    if (dataTransfer.files.length > 0) {
+    // LƯU Ý QUAN TRỌNG: Phải lưu totalFiles TRƯỚC KHI gán vào fileInput.files và dispatch change event.
+    // Vì sau khi dispatch event change, Angular/Eldorado có thể đặt fileInput.value = ''
+    // khiến Chromium tự động xóa sạch DataTransfer.files gán kèm!
+    const totalFiles = dataTransfer.files.length;
+
+    if (totalFiles > 0) {
       // Cố gắng tìm input file (trực tiếp hoặc thông qua fallback nếu có đổi selector)
       let fileInput = document.querySelector('input[type="file"][accept*="image"]');
       if (!fileInput) {
@@ -753,15 +955,193 @@ function runEldoradoAutomation(accountsInput, config) {
       }
 
       if (fileInput) {
+        try { fileInput.value = ""; } catch (e) {}
         fileInput.files = dataTransfer.files;
-        fileInput.dispatchEvent(new Event('change', { bubbles: true }));
-        console.log("Đã tự động upload ảnh thành công!");
+        fileInput.dispatchEvent(new Event("input", { bubbles: true }));
+        fileInput.dispatchEvent(new Event("change", { bubbles: true }));
+        console.log(`Đã gán ${totalFiles} ảnh vào input và kích hoạt change/input event!`);
+        return totalFiles;
       } else {
         console.error("Không tìm thấy thẻ input type=file để upload ảnh.");
       }
     } else {
       console.warn("Không có ảnh nào được tải về từ localhost. Hãy kiểm tra lại server.");
     }
+    return 0;
+  }
+
+  // Kiểm tra nút có đang bị disabled (thuộc tính disabled hoặc class button__disabled của Eldorado)
+  function isButtonDisabled(btn) {
+    if (!btn) return true;
+    if (btn.disabled || btn.hasAttribute("disabled")) return true;
+    if (btn.classList.contains("button__disabled") || btn.classList.contains("disabled")) return true;
+    if (btn.getAttribute("aria-disabled") === "true") return true;
+    const parentEldBtn = btn.closest("eld-button");
+    if (
+      parentEldBtn &&
+      (parentEldBtn.hasAttribute("disabled") ||
+        parentEldBtn.classList.contains("disabled") ||
+        parentEldBtn.getAttribute("aria-disabled") === "true")
+    ) {
+      return true;
+    }
+    return false;
+  }
+
+  // Tự động phát hiện và chờ quá trình upload ảnh của Eldorado hoàn tất
+  async function waitForImagesUpload(expectedCount = 5, timeoutMs = 60000) {
+    console.log(`Bắt đầu chờ upload ảnh xong (kỳ vọng: ${expectedCount} ảnh, timeout tối đa: ${timeoutMs / 1000}s)...`);
+    const startTime = Date.now();
+    // Chờ tối thiểu 1.5s để Eldorado nhận event change và kích hoạt upload
+    await delay(1500);
+
+    let lastImgCount = 0;
+    let stableCount = 0;
+
+    while (Date.now() - startTime < timeoutMs) {
+      // Tìm container chứa khu vực upload ảnh
+      let fileInput = document.querySelector('input[type="file"]');
+      let uploadContainer = fileInput
+        ? fileInput.closest('.section, [class*="upload"], eld-offer-images, eld-file-upload, eld-offer-images-uploader')
+        : null;
+      if (!uploadContainer) {
+        uploadContainer =
+          document.querySelector(
+            "eld-offer-images-uploader, eld-offer-image-upload-preview, .section.upload-photos, eld-file-upload, [class*='photo'], [class*='upload']"
+          ) || document.body;
+      }
+
+      // 1. Kiểm tra spinner, progress bar thực sự hiển thị trên DOM
+      let isUploading = false;
+      if (uploadContainer) {
+        const loadingIndicators = Array.from(
+          uploadContainer.querySelectorAll(
+            'eld-spinner, mat-spinner, mat-progress-spinner, [role="progressbar"], .spinner, .loading-spinner'
+          )
+        ).filter(el => {
+          return el.offsetWidth > 0 || el.offsetHeight > 0 || (window.getComputedStyle(el).display !== 'none' && window.getComputedStyle(el).visibility !== 'hidden');
+        });
+        if (loadingIndicators.length > 0) {
+          isUploading = true;
+        }
+      }
+
+      // 2. Đếm số lượng ảnh preview đã hiển thị
+      let currentImgCount = 0;
+      if (uploadContainer) {
+        const imgs = Array.from(uploadContainer.querySelectorAll("img")).filter((img) => {
+          if (!img.src) return false;
+          const src = img.src.toLowerCase();
+          if (
+            src.includes("placeholder") ||
+            src.includes("logo") ||
+            src.includes("favicon") ||
+            src.includes("flag") ||
+            src.includes("avatar")
+          ) {
+            return false;
+          }
+          if (img.closest("eld-offer-images-uploader, eld-offer-image-upload, eld-file-upload, eld-image-upload, .upload-photos, [class*='upload']")) {
+            return true;
+          }
+          if (src.startsWith("blob:") || src.includes("s3") || src.includes("cloudflare") || src.includes("cdn") || src.startsWith("data:")) {
+            return true;
+          }
+          return false;
+        });
+
+        const deleteBtns = Array.from(
+          uploadContainer.querySelectorAll(
+            'button[aria-label*="delete" i], button[aria-label*="remove" i], eld-icon[name*="trash"], eld-icon[name*="close"], [data-testid*="delete"], [data-testid*="remove"], button.delete'
+          )
+        );
+
+        const previewItems = Array.from(
+          uploadContainer.querySelectorAll(
+            '.preview-item, .image-preview, .uploaded-image, .thumbnail, .photo-item, [class*="image-item"], [class*="preview-container"]'
+          )
+        );
+
+        currentImgCount = Math.max(imgs.length, deleteBtns.length, previewItems.length);
+      }
+
+      // 3. Kiểm tra trạng thái nút Place offer
+      let placeOfferBtn = document.querySelector('button[aria-label="Place offer"]');
+      if (!placeOfferBtn) {
+        placeOfferBtn = Array.from(document.querySelectorAll("button")).find(
+          (btn) => btn.textContent.trim() === "Place offer"
+        );
+      }
+      const isPlaceOfferDisabled = isButtonDisabled(placeOfferBtn);
+
+      const elapsedSec = Math.round((Date.now() - startTime) / 1000);
+      console.log(
+        `[Upload Check ${elapsedSec}s] Ảnh preview: ${currentImgCount}/${expectedCount} | Đang upload: ${isUploading} | Nút Place offer bị khóa: ${isPlaceOfferDisabled}`
+      );
+
+      // Điều kiện hoàn tất:
+      // a) Đã đủ số ảnh kỳ vọng và nút Place offer đã active và không còn spinner
+      if (currentImgCount >= expectedCount && !isPlaceOfferDisabled && !isUploading) {
+        stableCount++;
+        if (stableCount >= 2) {
+          console.log(`=> Đã upload đủ ${currentImgCount}/${expectedCount} ảnh và nút Place offer đã mở khóa!`);
+          await delay(800); // Đệm ngắn để Angular form ổn định
+          return true;
+        }
+      } else if (!isPlaceOfferDisabled && !isUploading && currentImgCount > 0 && currentImgCount === lastImgCount) {
+        // b) Nếu đã ổn định qua ít nhất 3 chu kỳ và nút Place offer đã mở khóa
+        stableCount++;
+        if (stableCount >= 3 && elapsedSec >= 4) {
+          console.log(`=> Upload ảnh ổn định (${currentImgCount} ảnh) và nút Place offer đã mở khóa!`);
+          await delay(800);
+          return true;
+        }
+      } else {
+        stableCount = 0;
+      }
+
+      // c) Fallback: Nút Place offer đã active sau ít nhất 15s và có ảnh preview
+      if (!isPlaceOfferDisabled && elapsedSec >= 15 && currentImgCount > 0 && !isUploading) {
+        console.log(`=> Nút Place offer đã active và không còn tiến trình upload (${currentImgCount} ảnh).`);
+        await delay(800);
+        return true;
+      }
+
+      lastImgCount = currentImgCount;
+      await delay(600);
+    }
+
+    console.warn("Hết thời gian chờ upload ảnh tối đa, tiếp tục tiến trình...");
+    return false;
+  }
+
+  // Chờ nút Place offer sẵn sàng (không còn bị disabled)
+  async function waitForReadyPlaceOfferBtn(timeoutMs = 15000) {
+    console.log(`Đang chờ nút Place offer ở trạng thái sẵn sàng (tối đa ${timeoutMs / 1000}s)...`);
+    const startTime = Date.now();
+    while (Date.now() - startTime < timeoutMs) {
+      let btn = document.querySelector('button[aria-label="Place offer"]');
+      if (!btn) {
+        btn = Array.from(document.querySelectorAll("button")).find(
+          (b) => b.textContent.trim() === "Place offer"
+        );
+      }
+
+      if (btn && !isButtonDisabled(btn)) {
+        console.log("Nút Place offer đã sẵn sàng để click!");
+        return btn;
+      }
+      await delay(500);
+    }
+
+    let fallbackBtn = document.querySelector('button[aria-label="Place offer"]');
+    if (!fallbackBtn) {
+      fallbackBtn = Array.from(document.querySelectorAll("button")).find(
+        (b) => b.textContent.trim() === "Place offer"
+      );
+    }
+    console.warn("Hết thời gian chờ, lấy nút Place offer hiện tại.");
+    return fallbackBtn;
   }
 
   // Điền ô numeric input trong form attributes
@@ -773,12 +1153,21 @@ function runEldoradoAutomation(accountsInput, config) {
     // 1. Cố gắng tìm bằng placeholder chính xác
     input = document.querySelector(`input[placeholder="Enter amount of ${attributeName}"]`);
 
-    // 2. Tìm theo nhãn (span) nằm trong eld-offer-attributes-form
+    // 2. Tìm theo nhãn (label hoặc span) kết hợp aria-labelledby
     if (!input) {
-      const allSpans = Array.from(document.querySelectorAll("eld-offer-attributes-form span"));
-      for (const span of allSpans) {
-        if (isNameMatch(span.textContent, attributeName)) {
-          let parent = span.parentElement;
+      const allLabels = Array.from(document.querySelectorAll("label, span"));
+      for (const lbl of allLabels) {
+        if (isNameMatch(lbl.textContent, attributeName)) {
+          if (lbl.id) {
+            const numInput = document.querySelector(
+              `input[aria-labelledby*="${lbl.id}"], eld-numeric-input[labelledby*="${lbl.id}"] input`
+            );
+            if (numInput) {
+              input = numInput;
+              break;
+            }
+          }
+          let parent = lbl.parentElement;
           for (let i = 0; i < 6; i++) {
             if (!parent) break;
             const numInput = parent.querySelector("eld-numeric-attribute-input input, eld-numeric-input input");
@@ -793,10 +1182,10 @@ function runEldoradoAutomation(accountsInput, config) {
       }
     }
 
-    // 3. Fallback: tìm trong các input của eld-numeric-attribute-input có placeholder chứa attributeName
+    // 3. Fallback: tìm trong các input của eld-numeric-attribute-input / eld-numeric-input có placeholder chứa attributeName
     if (!input) {
       const allNumInputs = Array.from(
-        document.querySelectorAll("eld-offer-attributes-form eld-numeric-attribute-input input, eld-numeric-input input")
+        document.querySelectorAll("eld-numeric-attribute-input input, eld-numeric-input input")
       );
       input = allNumInputs.find((inp) => {
         const ph = (inp.getAttribute("placeholder") || "").replace("Enter amount of", "").trim();
@@ -897,69 +1286,133 @@ function runEldoradoAutomation(accountsInput, config) {
     await fillEldoradoNumericInput("PokeCoins", coinsVal);
 
     // Stardust (đơn vị M: vd 9M -> 9)
-    const stardustVal = formatStardustMillion(rawData["Stardust"], parsed.title);
+    const stardustVal = formatStardustMillion(rawData["Stardust"], currentCustomTitle || parsed.title);
     await fillEldoradoNumericInput("Stardust", stardustVal);
 
     // Title
-    const titleTextarea = document.querySelector('eld-textarea[aria-label="Offer title"] textarea');
+    const titleTextarea = document.querySelector(
+      'textarea[aria-labelledby="offer-title-label"], eld-textarea[labelledby="offer-title-label"] textarea, eld-textarea[aria-label="Offer title"] textarea, eld-textarea[formcontrolname="title"] textarea'
+    );
     if (titleTextarea) {
-      let finalTitle = parsed.title;
-      if (currentSheetId) {
-        finalTitle = `#${currentSheetId} ${parsed.title}`;
+      let finalTitle = "";
+      if (currentCustomTitle) {
+        finalTitle = currentCustomTitle;
+        console.log("Đã sử dụng Custom Title thủ công:", finalTitle);
+      } else {
+        finalTitle = parsed.title;
+        if (currentSheetId) {
+          finalTitle = `#${currentSheetId} ${parsed.title}`;
+        }
+        console.log("Đã sử dụng Title mặc định tự ghép:", finalTitle);
       }
+      if (finalTitle.length > 160) {
+        finalTitle = finalTitle.substring(0, 160);
+      }
+      setNativeValue(titleTextarea, finalTitle);
       titleTextarea.value = finalTitle;
       titleTextarea.dispatchEvent(new Event("input", { bubbles: true }));
       titleTextarea.dispatchEvent(new Event("change", { bubbles: true }));
+      console.log("Đã điền Title:", finalTitle);
+    } else {
+      console.warn("Không tìm thấy textarea cho Title");
     }
 
     // Description
     const descTextarea = document.querySelector(
-      'textarea[data-testid="offer-edit-page-description-textarea-6ZVk"]',
+      'textarea[aria-labelledby="offer-description-label"], eld-textarea[labelledby="offer-description-label"] textarea, textarea[data-testid="offer-edit-page-description-textarea-6ZVk"], eld-textarea[formcontrolname="description"] textarea'
     );
     if (descTextarea) {
-      descTextarea.value = parsed.bodyRawText;
+      let finalDesc = parsed.bodyRawText;
+      if (finalDesc.length > 2000) {
+        finalDesc = finalDesc.substring(0, 2000);
+      }
+      setNativeValue(descTextarea, finalDesc);
+      descTextarea.value = finalDesc;
       descTextarea.dispatchEvent(new Event("input", { bubbles: true }));
       descTextarea.dispatchEvent(new Event("change", { bubbles: true }));
+      console.log("Đã điền Description");
+    } else {
+      console.warn("Không tìm thấy textarea cho Description");
     }
 
-    // Account Details
-    const loginInput = document.querySelector('eld-input[formcontrolname="accountLogin"] input');
+    // Delivery method: Chọn Automatic (nếu có lựa chọn này trên UI mới)
+    const autoRadio = document.querySelector(
+      'input[type="radio"][name="Delivery method"][value="Auto"], eld-radio-option[label="Automatic"] input'
+    );
+    if (autoRadio && !autoRadio.checked) {
+      autoRadio.click();
+      await delay(200);
+      console.log("Đã chọn Delivery method: Automatic");
+    }
+
+    // Account Details: Login
+    const loginInput = document.querySelector(
+      'input[aria-labelledby="account-0-login-label"], input[aria-labelledby*="login-label" i], eld-input[formcontrolname="accountLogin"] input'
+    );
     if (loginInput) {
+      setNativeValue(loginInput, parsed.username);
       loginInput.value = parsed.username;
       loginInput.dispatchEvent(new Event("input", { bubbles: true }));
       loginInput.dispatchEvent(new Event("change", { bubbles: true }));
+      console.log("Đã điền Login:", parsed.username);
+    } else {
+      console.warn("Không tìm thấy input cho Login");
     }
 
-    const passwordInput = document.querySelector('eld-input[formcontrolname="accountPassword"] input');
+    // Account Details: Password
+    const passwordInput = document.querySelector(
+      'input[aria-labelledby="account-0-password-label"], input[aria-labelledby*="password-label" i], eld-input[formcontrolname="accountPassword"] input'
+    );
     if (passwordInput) {
-      passwordInput.value = "Teamtoi273@";
+      const defaultPassword = "Teamtoi273@";
+      setNativeValue(passwordInput, defaultPassword);
+      passwordInput.value = defaultPassword;
       passwordInput.dispatchEvent(new Event("input", { bubbles: true }));
       passwordInput.dispatchEvent(new Event("change", { bubbles: true }));
+      console.log("Đã điền Password");
+    } else {
+      console.warn("Không tìm thấy input cho Password");
     }
 
-    const additionalInfoTextarea = document.querySelector('eld-textarea[formcontrolname="additionalInfo"] textarea');
+    // Account Details: Additional info
+    const additionalInfoTextarea = document.querySelector(
+      'textarea[aria-labelledby="account-0-additional-info-label"], textarea[aria-labelledby*="additional-info" i], eld-textarea[formcontrolname="additionalInfo"] textarea'
+    );
     if (additionalInfoTextarea) {
       const additionalInfoString = `👋 Thanks for your purchase! For a successful and safe login, view the easy-to-follow guide flowchart here:\n🔗 photos.app.goo.gl/BC7qgPHydwH5Cint7`;
+      setNativeValue(additionalInfoTextarea, additionalInfoString);
       additionalInfoTextarea.value = additionalInfoString;
       additionalInfoTextarea.dispatchEvent(new Event("input", { bubbles: true }));
       additionalInfoTextarea.dispatchEvent(new Event("change", { bubbles: true }));
+      console.log("Đã điền Additional info");
     }
 
     // Price
     const priceInput = document.querySelector(
-      'input[placeholder="Price"][aria-label="Numeric input field"]',
+      'input[aria-labelledby="price-label"], eld-numeric-input[labelledby="price-label"] input, input[placeholder="Price"][aria-label="Numeric input field"], input[placeholder="Price"]'
     );
     if (priceInput) {
-      const calculatedPrice = calculatePrice(parsed.title, parsed.data);
-      priceInput.value = calculatedPrice;
+      let finalPrice = "";
+      if (currentCustomPrice && !isNaN(parseFloat(currentCustomPrice))) {
+        finalPrice = Number(parseFloat(currentCustomPrice).toFixed(2)).toString();
+        console.log(`Đã sử dụng Custom Price từ input: ${finalPrice} cho ${parsed.username} (thay vì giá tự tính)`);
+      } else {
+        finalPrice = calculatePrice(currentCustomTitle || parsed.title, parsed.data);
+        console.log(`Đã tính toán Price theo công thức: ${finalPrice} cho ${parsed.username}`);
+      }
+      setNativeValue(priceInput, finalPrice);
+      priceInput.value = finalPrice;
       priceInput.dispatchEvent(new Event("input", { bubbles: true }));
       priceInput.dispatchEvent(new Event("change", { bubbles: true }));
+      console.log("Đã điền Price:", finalPrice);
+    } else {
+      console.warn("Không tìm thấy input cho Price");
     }
 
     await autoCheckTerms();
 
     // Tự động tải ảnh từ Local Server và upload
-    await autoUploadImages(parsed.username);
+    return await autoUploadImages(parsed.username);
   }
 
   // ==========================================
@@ -970,8 +1423,10 @@ function runEldoradoAutomation(accountsInput, config) {
       const account = accountsInput[i];
       const usernameInput = account.username;
       currentSheetId = account.sheetId;
+      currentCustomPrice = account.customPrice || "";
+      currentCustomTitle = account.customTitle || "";
 
-      console.log(`Đang xử lý account ${i + 1}/${accountsInput.length}: ${usernameInput}`);
+      console.log(`Đang xử lý account ${i + 1}/${accountsInput.length}: ${usernameInput} (ID: ${currentSheetId || "N/A"}${currentCustomPrice ? ` | Price chỉ định: $${currentCustomPrice}` : ""}${currentCustomTitle ? " | Custom Title" : ""})`);
 
       // 1. Tải file extension.txt từ local server
       const url = `http://localhost:8080/${encodeURIComponent(usernameInput)}/extension.txt`;
@@ -995,18 +1450,25 @@ function runEldoradoAutomation(accountsInput, config) {
       const isSuccess = await executeNavigationFlow();
       if (isSuccess) {
         await delay(500);
-        await runAutoFillForm();
+        const uploadedCount = await runAutoFillForm();
 
-        // Chờ hình ảnh upload xong
-        console.log(`Đang chờ ${config.delayImageUploadMs / 1000}s để hình ảnh được upload lên server Eldorado...`);
-        await delay(config.delayImageUploadMs);
-
-        // Nhấn nút Place offer
-        let placeOfferBtn = await waitForElement('button[aria-label="Place offer"]', 5000);
-        if (!placeOfferBtn) {
-          placeOfferBtn = Array.from(document.querySelectorAll('button')).find(btn => btn.textContent.trim() === 'Place offer');
+        // Chờ hình ảnh upload xong thông minh và tự động phát hiện
+        if (uploadedCount > 0) {
+          const maxWait = config.maxWaitImageUploadMs || config.delayImageUploadMs || 60000;
+          await waitForImagesUpload(uploadedCount, maxWait);
+        } else {
+          console.error("Không có ảnh nào được gửi lên để upload cho", usernameInput);
+          alert(`LỖI: Không tìm thấy ảnh nào từ server để upload cho account: ${usernameInput}!\nTiến trình Auto đã tạm dừng để tránh tạo offer thiếu ảnh.`);
+          break;
         }
+
+        // Chờ nút Place offer sẵn sàng (không còn bị disabled)
+        let placeOfferBtn = await waitForReadyPlaceOfferBtn(15000);
         if (placeOfferBtn) {
+          try {
+            placeOfferBtn.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            await delay(300);
+          } catch (e) {}
           placeOfferBtn.click();
           console.log("Đã click Place offer cho", usernameInput);
 
@@ -1020,9 +1482,17 @@ function runEldoradoAutomation(accountsInput, config) {
             await delay(interval);
             elapsed += interval;
 
-            // Dấu hiệu nhận biết trang Danh sách offer là sự xuất hiện lại của nút Create new offer
-            const newOfferBtn = document.querySelector('a[data-testid="order-page-create-new-offer-button-Nax2"]');
-            if (newOfferBtn) {
+            // Dấu hiệu nhận biết tạo offer thành công hoặc quay về danh sách offer (Dashboard)
+            const onDashboard = document.querySelector("eld-dashboard-offers-page, eld-dashboard-offers-list");
+            const newOfferBtn = document.querySelector(
+              'a[data-testid="order-page-create-new-offer-button-Nax2"], [datatestid="order-page-create-new-offer-button-Nax2"] a, eld-button-link[text="New Offer"] a, a[aria-label="New Offer"], a[href="/sell"]'
+            );
+            const appSuccess = document.querySelector("app-success, .created-offer, eld-alert[type='success']");
+            const isUrlSuccess =
+              !window.location.pathname.includes("/sell/offer/Account") &&
+              (window.location.pathname.includes("/dashboard/offers") || window.location.pathname.includes("/offers") || window.location.pathname.includes("/orders") || window.location.pathname === "/");
+
+            if (onDashboard || (newOfferBtn && !window.location.pathname.includes("/sell/offer/Account")) || appSuccess || isUrlSuccess) {
               isSuccessReturn = true;
               break;
             }
@@ -1043,6 +1513,10 @@ function runEldoradoAutomation(accountsInput, config) {
         // Delay trước khi xử lý acc tiếp theo để tránh bot
         console.log(`Đang delay ${config.delayBetweenAccountsMs / 1000} giây...`);
         await delay(config.delayBetweenAccountsMs);
+      } else {
+        console.error("Không phát hiện được form tạo offer cho account:", usernameInput);
+        alert(`LỖI: Không tìm thấy trang điền form cho account ${usernameInput}.\nTiến trình Auto đã tạm dừng để bạn kiểm tra!`);
+        break;
       }
     }
     console.log("ĐÃ XỬ LÝ XONG TẤT CẢ ACCOUNTS!");

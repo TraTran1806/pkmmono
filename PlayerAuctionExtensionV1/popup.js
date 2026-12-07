@@ -2,9 +2,9 @@
 // THÔNG SỐ CẤU HÌNH MẶC ĐỊNH CHO PLAYERAUCTIONS
 // ==========================================
 const DEFAULT_CONFIG = {
-  delayRenderMs: 3000,             // Thời gian chờ TinyMCE render và form cập nhật
-  delayBetweenAccountsMs: 8000,    // Thời gian nghỉ giữa các account để tránh bot
-  waitSuccessTimeoutMs: 30000,     // Thời gian tối đa chờ trang web tạo offer thành công
+  delayRenderMs: 4000,             // Thời gian chờ TinyMCE render và form cập nhật
+  delayBetweenAccountsMs: 10000,   // Thời gian nghỉ giữa các account để tránh bot (10s)
+  waitSuccessTimeoutMs: 35000,     // Thời gian tối đa chờ trang web tạo offer thành công (35s)
   serverName: "Main Server",       // Server mặc định cho Pokémon Go
   aftersaleProtection: "None",     // "None", "7 Days", "14 Days", "30 Days"
   offerDuration: "30 Days",        // "3 Days", "7 Days", "14 Days", "30 Days"
@@ -94,19 +94,53 @@ document.getElementById("fillBtn").addEventListener("click", async () => {
   let accounts = [];
 
   for (let line of lines) {
-    let parts = line.split("|");
+    let parts = line.split("|").map(p => p.trim());
     let sheetId = "";
     let username = "";
-    if (parts.length === 2) {
-      sheetId = parts[0].trim();
-      if (/^\d+$/.test(sheetId)) {
-        sheetId = sheetId.padStart(4, '0');
+    let customPrice = "";
+    let customTitle = "";
+
+    if (parts.length >= 3) {
+      // Dạng 3 phần: [sheetId HOẶC customTitle] | username | price
+      // Ví dụ 1: 4428|david34815p|18.9
+      // Ví dụ 2: #4428 Level 70, 380 Pokemon, 129 Shiny...|david34815p|18.9
+      const firstPart = parts[0];
+      username = parts[1];
+      customPrice = parts[2].replace("$", "").trim();
+
+      if (firstPart.includes(" ")) {
+        // Có khoảng trắng -> là Custom Title hoàn chỉnh do người dùng nhập thủ công
+        customTitle = firstPart;
+        const m = firstPart.match(/^#?(\d+)/);
+        if (m) sheetId = m[1].padStart(4, "0");
+      } else {
+        // Không có khoảng trắng -> là ID thuần túy để tự động ghép title
+        sheetId = firstPart.replace(/^#/, "");
+        if (/^\d+$/.test(sheetId)) {
+          sheetId = sheetId.padStart(4, "0");
+        }
       }
-      username = parts[1].trim();
+    } else if (parts.length === 2) {
+      // Dạng 2 phần: [sheetId HOẶC customTitle] | username
+      // Ví dụ 1: 4428|david34815p
+      // Ví dụ 2: #4428 Level 70, 380 Pokemon, 129 Shiny...|david34815p
+      const firstPart = parts[0];
+      username = parts[1];
+
+      if (firstPart.includes(" ")) {
+        customTitle = firstPart;
+        const m = firstPart.match(/^#?(\d+)/);
+        if (m) sheetId = m[1].padStart(4, "0");
+      } else {
+        sheetId = firstPart.replace(/^#/, "");
+        if (/^\d+$/.test(sheetId)) {
+          sheetId = sheetId.padStart(4, "0");
+        }
+      }
     } else {
       username = line;
     }
-    accounts.push({ username, sheetId });
+    accounts.push({ username, sheetId, customPrice, customTitle });
   }
 
   const statusBox = document.getElementById("statusBox");
@@ -144,6 +178,8 @@ document.getElementById("fillBtn").addEventListener("click", async () => {
 function runPlayerAuctionsAutomation(accountsInput, config) {
   let parsed = null;
   let currentSheetId = "";
+  let currentCustomPrice = "";
+  let currentCustomTitle = "";
 
   // ==========================================
   // 1. TRÍCH XUẤT 3 THÀNH PHẦN (USERNAME, TITLE, BODY)
@@ -212,7 +248,7 @@ function runPlayerAuctionsAutomation(accountsInput, config) {
     });
   };
 
-  function setNativeValue(element, value) {
+  function setNativeValue(element, value, skipBlur = false) {
     if (!element) return;
     const valueSetter = Object.getOwnPropertyDescriptor(element, "value")?.set;
     const prototype = Object.getPrototypeOf(element);
@@ -227,7 +263,9 @@ function runPlayerAuctionsAutomation(accountsInput, config) {
     }
     element.dispatchEvent(new Event("input", { bubbles: true }));
     element.dispatchEvent(new Event("change", { bubbles: true }));
-    element.dispatchEvent(new Event("blur", { bubbles: true }));
+    if (!skipBlur) {
+      element.dispatchEvent(new Event("blur", { bubbles: true }));
+    }
   }
 
   // ==========================================
@@ -943,90 +981,264 @@ ${imagesHtml}
   async function executeNavigationFlow() {
     console.log("Bắt đầu executeNavigationFlow...");
 
-    // 1. Nếu đang ở trang For Sale Offers (app-active-offers) -> Nhấn Create Offer
-    const activeOffers = document.querySelector("app-active-offers");
-    const createOfferLink = document.querySelector('a[routerlink="/offers/creation"], a[href="/offers/creation"]');
+    function triggerFullClick(el) {
+      if (!el) return;
+      try { el.focus(); } catch (e) {}
+      const opts = { bubbles: true, cancelable: true, view: window };
+      try { el.dispatchEvent(new MouseEvent("mousedown", opts)); } catch (e) {}
+      try { el.dispatchEvent(new MouseEvent("mouseup", opts)); } catch (e) {}
+      try { el.dispatchEvent(new MouseEvent("click", opts)); } catch (e) {}
+      try { el.click(); } catch (e) {}
+    }
 
-    if (activeOffers || createOfferLink) {
-      let btn = createOfferLink;
-      if (!btn) {
-        const allLinks = Array.from(document.querySelectorAll("a, button"));
-        btn = allLinks.find((el) => el.textContent.trim().toLowerCase() === "create offer");
+    // Hàm click chuyên biệt cho item trong ngb-typeahead-window (TUYỆT ĐỐI KHÔNG GỌI el.focus() vì làm input blur)
+    function clickTypeaheadOption(el) {
+      if (!el) return;
+      try { el.scrollIntoView({ block: "nearest", inline: "nearest" }); } catch (e) {}
+      const eventOpts = { bubbles: true, cancelable: true, view: window };
+      try { el.dispatchEvent(new MouseEvent("mouseenter", eventOpts)); } catch (e) {}
+      try { el.dispatchEvent(new PointerEvent("pointerdown", eventOpts)); } catch (e) {}
+      try { el.dispatchEvent(new MouseEvent("mousedown", eventOpts)); } catch (e) {}
+      try { el.dispatchEvent(new PointerEvent("pointerup", eventOpts)); } catch (e) {}
+      try { el.dispatchEvent(new MouseEvent("mouseup", eventOpts)); } catch (e) {}
+      try { el.dispatchEvent(new MouseEvent("click", eventOpts)); } catch (e) {}
+      try { el.click(); } catch (e) {}
+
+      // Click thêm vào thẻ ngb-highlight bên trong
+      const hl = el.querySelector("ngb-highlight");
+      if (hl) {
+        try { hl.dispatchEvent(new MouseEvent("click", eventOpts)); } catch (e) {}
+        try { hl.click(); } catch (e) {}
       }
-      if (btn) {
-        console.log("Đã tìm thấy nút Create Offer -> Clicking...");
-        btn.click();
-        await delay(1200);
+
+      // Gửi message cho Main World Bridge thực thi thêm cú click trong Main Context
+      try {
+        window.postMessage({ source: "PA_EXTENSION", action: "SELECT_GAME", gameName: "pokemon go" }, "*");
+      } catch (e) {}
+    }
+
+    // Hàm tìm kiếm button Pokémon Go trong dropdown
+    function findPokemonGoOption() {
+      const options = Array.from(document.querySelectorAll(
+        "ngb-typeahead-window button, ngb-typeahead-window .dropdown-item, .dropdown-menu .dropdown-item, button[id*='ngb-typeahead']"
+      ));
+
+      // 1. Ưu tiên khớp CHÍNH XÁC "Pokémon Go"
+      let btn = options.find((opt) => {
+        const txt = (opt.textContent || "").toLowerCase().replace(/é/g, "e").trim();
+        return txt === "pokemon go";
+      });
+
+      // 2. Dự phòng tìm mục chứa "pokemon" và "go" nhưng loại trừ các game khác
+      if (!btn) {
+        btn = options.find((opt) => {
+          const txt = (opt.textContent || "").toLowerCase().replace(/é/g, "e").trim();
+          return (
+            (txt === "pokemon go" || txt.startsWith("pokemon go ")) &&
+            !txt.includes("champions") &&
+            !txt.includes("pocket") &&
+            !txt.includes("pokopia") &&
+            !txt.includes("unite") &&
+            !txt.includes("legends") &&
+            !txt.includes("games")
+          );
+        });
+      }
+      return btn;
+    }
+
+    // 1. Trường hợp 1: Đang ở màn hình app-success (kết quả tạo offer thành công từ account trước đó)
+    const appSuccess = document.querySelector("app-success");
+    if (appSuccess) {
+      console.log("Phát hiện màn hình app-success (Offer trước tạo thành công) -> Chờ 2s trước khi chuyển sang acc tiếp theo...");
+      await delay(2000);
+
+      console.log("Đang tìm nút 'CREATE NEW OFFER' trên app-success...");
+      let createNewBtn = appSuccess.querySelector('a[routerlink="/offers/creation"], a[href="/offers/creation"]');
+      if (!createNewBtn) {
+        const allLinks = Array.from(appSuccess.querySelectorAll("a, button"));
+        createNewBtn = allLinks.find((el) => (el.textContent || "").trim().toUpperCase().includes("CREATE NEW OFFER"));
+      }
+
+      if (createNewBtn) {
+        console.log("Đã click nút 'CREATE NEW OFFER' trên app-success!");
+        triggerFullClick(createNewBtn);
+      }
+
+      // Chờ app-index hoặc ô tìm game typeahead xuất hiện (chờ tối đa 12s)
+      let gameReady = await waitForElement('app-index, input#typeahead-focus, input[placeholder="Select a game..."]', 12000);
+
+      // Dự phòng: Nếu vẫn còn ở app-success (chưa chuyển view), thử click "Create New Offer" ở menu thanh bên trái
+      if (!gameReady && document.querySelector("app-success")) {
+        console.log("Chưa chuyển trang, đang thử tìm link 'Create New Offer' từ menu thanh điều hướng...");
+        const sidebarLink = Array.from(document.querySelectorAll("a")).find(
+          (a) => (a.textContent || "").trim().toLowerCase() === "create new offer" && !a.closest("app-success")
+        );
+        if (sidebarLink) {
+          triggerFullClick(sidebarLink);
+        } else if (createNewBtn) {
+          triggerFullClick(createNewBtn);
+        }
+        gameReady = await waitForElement('app-index, input#typeahead-focus, input[placeholder="Select a game..."]', 12000);
+      }
+
+      // THỜI GIAN CHỜ QUAN TRỌNG: Chờ 3.5s để Angular khởi tạo xong app-index và gọi API getGames
+      console.log("Đã chuyển từ app-success sang trang chọn game. Chờ 3.5s để server tải getGames...");
+      await delay(3500);
+    }
+
+    // 2. Trường hợp 2: Đang ở trang For Sale Offers ban đầu (app-active-offers) -> Nhấn Create Offer
+    const activeOffers = document.querySelector("app-active-offers");
+    if (activeOffers) {
+      console.log("Đang ở app-active-offers -> Chờ 1.5s trước khi bấm Create Offer...");
+      await delay(1500);
+
+      let createOfferLink = activeOffers.querySelector('a[routerlink="/offers/creation"], a[href="/offers/creation"]');
+      if (!createOfferLink) {
+        const allLinks = Array.from(activeOffers.querySelectorAll("a, button"));
+        createOfferLink = allLinks.find((el) => (el.textContent || "").trim().toLowerCase().includes("create offer"));
+      }
+      if (createOfferLink) {
+        console.log("Đã tìm thấy nút Create Offer trên app-active-offers -> Clicking...");
+        triggerFullClick(createOfferLink);
+        await waitForElement('app-index, input#typeahead-focus, input[placeholder="Select a game..."]', 15000);
+        console.log("Chờ 3.5s để Angular khởi tạo và API getGames bắt đầu load...");
+        await delay(3500);
       }
     }
 
-    // 2. Chọn game Pokémon Go nếu đang ở bước chọn game
+    // 3. Nếu chưa mở form (app-account), thực hiện chọn game Pokémon Go và Product Accounts trên app-index
     const accountFormAlready = document.querySelector("app-account");
     if (!accountFormAlready) {
-      const gameInput = await waitForElement(
-        'input#typeahead-focus, input[placeholder="Select a game..."], .game-search input',
-        6000
-      );
+      // 3.1 Kiểm tra nếu đã thấy danh mục sản phẩm (Accounts) từ trước thì bấm luôn
+      let existingCardAccount = document.querySelector(".card-account, .game-products .card-account");
 
-      if (gameInput) {
-        console.log("Đang tìm và chọn game Pokémon Go...");
-        const searchTerms = ["Pokémon Go", "Pokemon Go", "Pokemon"];
-        let selectedGame = false;
+      if (!existingCardAccount) {
+        // Chờ ô tìm kiếm game trên app-index sẵn sàng (tối đa 20s)
+        const gameInput = await waitForElement(
+          'app-index input#typeahead-focus, input#typeahead-focus, input[placeholder="Select a game..."], .game-search input',
+          20000
+        );
 
-        for (const term of searchTerms) {
-          gameInput.focus();
-          gameInput.click();
-          setNativeValue(gameInput, term);
-          gameInput.dispatchEvent(new Event("input", { bubbles: true }));
-          gameInput.dispatchEvent(new Event("change", { bubbles: true }));
+        if (gameInput) {
+          console.log("Đã tìm thấy ô nhập game. Chờ 2.5s để PlayerAuctions tải danh sách games (getGames API)...");
+          await delay(2500);
 
-          await delay(800);
-          const options = Array.from(document.querySelectorAll(
-            "ngb-typeahead-window button, ngb-typeahead-window .dropdown-item, .dropdown-menu .dropdown-item"
-          ));
+          let selectedGame = false;
 
-          const matched = options.find((opt) => {
-            const txt = opt.textContent.toLowerCase();
-            return txt.includes("pokemon") || txt.includes("pokémon");
-          });
-
-          if (matched) {
-            matched.click();
-            console.log("Đã click chọn Pokémon Go từ dropdown typeahead!");
-            selectedGame = true;
-            await delay(1000);
-            break;
+          // Kiểm tra nhanh: Nếu ngb-typeahead-window đã mở sẵn trong DOM (như trường hợp Acc 2)
+          let quickBtn = findPokemonGoOption();
+          if (quickBtn) {
+            console.log(`[Dropdown có sẵn]: Đã thấy ngay option [${quickBtn.textContent.trim()}] -> Clicking...`);
+            clickTypeaheadOption(quickBtn);
+            const pReady = await waitForElement(".game-products, ul.row .card-account", 8000);
+            if (pReady) {
+              selectedGame = true;
+              console.log("Đã kích hoạt thành công danh mục sản phẩm từ quickBtn!");
+            }
           }
-        }
 
-        if (!selectedGame) {
-          console.warn("Không tìm thấy option Pokémon Go trong typeahead");
+          if (!selectedGame) {
+            const maxGameAttempts = 18; // Thử lại tối đa 18 lần
+
+            for (let attempt = 0; attempt < maxGameAttempts; attempt++) {
+              // Kiểm tra nếu danh mục sản phẩm Accounts đã xuất hiện thì dừng lặp
+              if (document.querySelector(".card-account, .game-products")) {
+                selectedGame = true;
+                console.log("Đã thấy danh sách sản phẩm game (Accounts)!");
+                break;
+              }
+
+              console.log(`[Chọn Game lần ${attempt + 1}/${maxGameAttempts}]: Đang thử kích hoạt typeahead Pokémon Go...`);
+
+              // Focus và xóa nội dung cũ (Lưu ý: skipBlur = true để không đóng popup ngbTypeahead)
+              gameInput.focus();
+              gameInput.click();
+              setNativeValue(gameInput, "", true);
+              await delay(300);
+
+              // Nhập từ khóa tìm kiếm (ưu tiên "Pokémon Go" chuẩn xác, skipBlur = true)
+              const searchTerm = attempt % 2 === 0 ? "Pokémon Go" : "Pokemon Go";
+              setNativeValue(gameInput, searchTerm, true);
+              try {
+                gameInput.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: searchTerm }));
+              } catch (e) {}
+              gameInput.dispatchEvent(new Event("input", { bubbles: true }));
+              gameInput.dispatchEvent(new Event("change", { bubbles: true }));
+              try {
+                gameInput.dispatchEvent(new KeyboardEvent("keydown", { key: "o", bubbles: true }));
+                gameInput.dispatchEvent(new KeyboardEvent("keyup", { key: "o", bubbles: true }));
+              } catch (e) {}
+
+              // Chờ dropdown ngb-typeahead-window xuất hiện (poll trong tối đa 2.5s)
+              let matchedOption = null;
+              for (let poll = 0; poll < 12; poll++) {
+                await delay(200);
+                matchedOption = findPokemonGoOption();
+                if (matchedOption) break;
+              }
+
+              // Nếu tìm thấy option Pokémon Go -> Click chọn bằng clickTypeaheadOption (KHÔNG blur)
+              if (matchedOption) {
+                console.log(`Đã tìm thấy chính xác game [${matchedOption.textContent.trim()}] -> Clicking...`);
+                clickTypeaheadOption(matchedOption);
+                selectedGame = true;
+
+                // Chờ danh mục sản phẩm load ra (tối đa 15s)
+                console.log("Chờ danh mục sản phẩm (Accounts) load ra từ server...");
+                const prodEl = await waitForElement(".game-products, ul.row .card-account", 15000);
+                if (!prodEl) {
+                  // Fallback: Gõ phím Enter trên ô gameInput nếu click chưa ăn
+                  console.log("Thử dispatch phím Enter trên gameInput...");
+                  try {
+                    gameInput.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", keyCode: 13, which: 13, bubbles: true }));
+                  } catch (e) {}
+                  await waitForElement(".game-products, ul.row .card-account", 8000);
+                }
+                await delay(2500); // Thêm thời gian chờ 2.5s để danh mục ổn định
+                break;
+              } else {
+                console.log(`[Chọn Game lần ${attempt + 1}]: Server đang load getGames, chờ 1.8s rồi thử lại...`);
+                await delay(1800);
+              }
+            }
+          }
+
+          if (!selectedGame) {
+            console.warn("Hết thời gian chờ typeahead Pokémon Go!");
+          }
         }
       }
 
-      // 3. Chọn Category / Product: Accounts
+      // 4. Chọn Category / Product: Accounts
       console.log("Đang tìm và chọn sản phẩm Accounts...");
-      await waitForElement(".game-products, ul.row .card-account", 8000);
-
-      const cardAccount = document.querySelector(".card-account");
-      if (cardAccount) {
-        const parentBtn = cardAccount.closest('li[role="button"]') || cardAccount.closest("li") || cardAccount;
-        parentBtn.click();
-        console.log("Đã click chọn Accounts!");
-        await delay(1000);
+      const cardAccountEl = await waitForElement(".game-products, ul.row .card-account, .card-account", 15000);
+      if (cardAccountEl) {
+        const targetBtn = document.querySelector(".card-account") || cardAccountEl;
+        const parentBtn = targetBtn.closest('li[role="button"]') || targetBtn.closest("li") || targetBtn;
+        triggerFullClick(parentBtn);
+        console.log("Đã click chọn Accounts! Chờ 3s để form app-account render...");
+        await delay(3000);
       } else {
         const allCards = Array.from(document.querySelectorAll(".game-products li, .game-products .product-box"));
-        const accountCard = allCards.find((c) => c.textContent.trim().toLowerCase().includes("account"));
+        const accountCard = allCards.find((c) => (c.textContent || "").trim().toLowerCase().includes("account"));
         if (accountCard) {
-          accountCard.click();
-          console.log("Đã click chọn Accounts (fallback text)!");
-          await delay(1000);
+          triggerFullClick(accountCard);
+          console.log("Đã click chọn Accounts (fallback text)! Chờ 3s để form render...");
+          await delay(3000);
+        } else {
+          console.warn("Không tìm thấy nút chọn Accounts!");
         }
       }
     }
 
-    // 4. Chờ form tạo offer (app-account) hiển thị
-    const formReady = await waitForElement('app-account, nz-select[formcontrolname="serverId"]', 10000);
+    // 5. Chờ form tạo offer (app-account) hiển thị
+    console.log("Đang chờ form tạo offer (app-account) hiển thị...");
+    const formReady = await waitForElement('app-account, nz-select[formcontrolname="serverId"]', 20000);
+    if (formReady) {
+      console.log("Form tạo offer đã xuất hiện! Chờ 2s để các component dropdown và validator sẵn sàng...");
+      await delay(2000);
+    }
     return !!formReady;
   }
 
@@ -1041,13 +1253,21 @@ ${imagesHtml}
     await selectNzDropdown('nz-select[formcontrolname="serverId"]', serverName);
 
     // 2. Price
-    const calculatedPrice = calculatePrice(parsed.title, parsed.data);
+    let finalPrice = "";
+    if (currentCustomPrice && !isNaN(parseFloat(currentCustomPrice))) {
+      finalPrice = Number(parseFloat(currentCustomPrice).toFixed(2)).toString();
+      console.log(`Đã sử dụng Custom Price từ input: ${finalPrice} cho ${parsed.username} (thay vì giá tự tính)`);
+    } else {
+      finalPrice = calculatePrice(parsed.title, parsed.data);
+      console.log(`Đã tính toán Price theo công thức: ${finalPrice} cho ${parsed.username}`);
+    }
+
     const priceInput = document.querySelector(
       'nz-input-number[formcontrolname="price"] input, input#price, .game-price input.ant-input-number-input'
     );
     if (priceInput) {
-      setNativeValue(priceInput, calculatedPrice);
-      console.log("Đã điền Price:", calculatedPrice);
+      setNativeValue(priceInput, finalPrice);
+      console.log("Đã điền Price:", finalPrice);
     } else {
       console.warn("Không tìm thấy ô nhập Price");
     }
@@ -1145,10 +1365,18 @@ ${imagesHtml}
     // 8. Title
     const titleInput = document.querySelector('input[formcontrolname="title"]');
     if (titleInput) {
-      let finalTitle = parsed.title;
-      if (currentSheetId) {
-        finalTitle = `#${currentSheetId} ${parsed.title}`;
+      let finalTitle = "";
+      if (currentCustomTitle) {
+        finalTitle = currentCustomTitle;
+        console.log("Đã sử dụng Custom Title thủ công:", finalTitle);
+      } else {
+        finalTitle = parsed.title;
+        if (currentSheetId) {
+          finalTitle = `#${currentSheetId} ${parsed.title}`;
+        }
+        console.log("Đã sử dụng Title mặc định tự ghép:", finalTitle);
       }
+
       if (finalTitle.length > 150) {
         finalTitle = finalTitle.substring(0, 150);
       }
@@ -1215,10 +1443,12 @@ ${imagesHtml}
     for (let i = 0; i < accountsInput.length; i++) {
       const account = accountsInput[i];
       const usernameInput = account.username;
-      currentSheetId = account.sheetId;
+      currentSheetId = account.sheetId || "";
+      currentCustomPrice = account.customPrice || "";
+      currentCustomTitle = account.customTitle || "";
 
       console.log(`\n========================================`);
-      console.log(`Đang xử lý account ${i + 1}/${accountsInput.length}: ${usernameInput} (ID: ${currentSheetId})`);
+      console.log(`Đang xử lý account ${i + 1}/${accountsInput.length}: ${usernameInput} (ID: ${currentSheetId || "N/A"}${currentCustomPrice ? ` | Price: $${currentCustomPrice}` : ""}${currentCustomTitle ? " | Custom Title" : ""})`);
       console.log(`========================================`);
 
       // 1. Tải extension.txt từ local server 8080
@@ -1271,7 +1501,7 @@ ${imagesHtml}
         submitBtn.click();
         console.log("Đã click nút CREATE NEW OFFER cho:", usernameInput);
 
-        // 6. Chờ website xử lý và quay về màn hình danh sách Offers
+        // 6. Chờ website xử lý và hiển thị thông báo thành công (app-success) hoặc quay về danh sách Offers
         let isSuccessReturn = false;
         let waitTime = config.waitSuccessTimeoutMs;
         let interval = 1000;
@@ -1281,12 +1511,16 @@ ${imagesHtml}
           await delay(interval);
           elapsed += interval;
 
-          // Dấu hiệu nhận biết đã quay về trang Active Offers
+          // Dấu hiệu nhận biết đã tạo offer thành công:
+          // 1. Màn hình app-success với tiêu đề "CONGRATULATIONS!" hoặc "Offer #... has been created"
+          const appSuccess = document.querySelector("app-success, .created-offer");
+          // 2. Nút Create New Offer trên màn hình app-success
+          const successCreateNewBtn = document.querySelector('app-success a[routerlink="/offers/creation"], app-success a[href="/offers/creation"]');
+          // 3. Hoặc quay về trang danh sách Active Offers
           const activeOffersHeader = document.querySelector("app-active-offers");
-          const createOfferBtn = document.querySelector('a[routerlink="/offers/creation"]');
           const isUrlOffers = window.location.pathname.includes("/offers") && !window.location.pathname.includes("/creation");
 
-          if (activeOffersHeader || createOfferBtn || isUrlOffers) {
+          if (appSuccess || successCreateNewBtn || activeOffersHeader || isUrlOffers) {
             isSuccessReturn = true;
             break;
           }
@@ -1294,8 +1528,10 @@ ${imagesHtml}
 
         if (isSuccessReturn) {
           console.log(`=> Tạo thành công offer cho: ${usernameInput}!`);
+          console.log("Chờ 3s để màn hình hoàn tất (app-success) ghi nhận trạng thái...");
+          await delay(3000);
         } else {
-          console.warn(`Quá thời gian chờ trả về trang Offers sau khi tạo offer cho: ${usernameInput}`);
+          console.warn(`Quá thời gian chờ phản hồi sau khi tạo offer cho: ${usernameInput}`);
           const confirmContinue = confirm(`Quá thời gian chờ phản hồi cho account: ${usernameInput}.\nBạn có muốn tiếp tục chạy tài khoản kế tiếp không?`);
           if (!confirmContinue) break;
         }
@@ -1307,7 +1543,7 @@ ${imagesHtml}
 
       // Nghỉ giữa các account kèm độ trễ ngẫu nhiên (Random Jitter) để mô phỏng người thật
       if (i < accountsInput.length - 1) {
-        const jitterMs = Math.floor(Math.random() * 4000) + 1000; // Ngẫu nhiên cộng thêm 1 - 5 giây
+        const jitterMs = Math.floor(Math.random() * 4000) + 2000; // Ngẫu nhiên cộng thêm 2 - 6 giây
         const totalDelayMs = config.delayBetweenAccountsMs + jitterMs;
         console.log(`Nghỉ ${(totalDelayMs / 1000).toFixed(1)}s (bao gồm ${(jitterMs / 1000).toFixed(1)}s ngẫu nhiên) trước khi chuyển sang account tiếp theo...`);
         await delay(totalDelayMs);

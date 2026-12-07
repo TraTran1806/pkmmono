@@ -9,11 +9,11 @@
       <div class="header">
         <h3>PlayerAuctions Filler <span class="badge">V1</span></h3>
       </div>
-      <p class="instructions">Dán danh sách ID|username vào đây (mỗi dòng 1 account):</p>
+      <p class="instructions">Dán ID|username|price hoặc CustomTitle|username|price:</p>
       <textarea
         id="dataInput"
         rows="7"
-        placeholder="Ví dụ:&#10;4170|alex29042p&#10;3019|user2"
+        placeholder="Ví dụ 1 (Title tự tạo):&#10;4428|david34815p|18.9&#10;&#10;Ví dụ 2 (Title chỉnh thủ công):&#10;#4428 Level 70, 380 Pokemon...|david34815p|18.9"
       ></textarea>
 
       <div class="settings-toggle" id="settingsToggle">
@@ -85,11 +85,11 @@
         </div>
         <div class="setting-item">
           <label for="cfgDelayRender">Chờ TinyMCE render (s):</label>
-          <input type="number" id="cfgDelayRender" value="3" min="1" max="30" />
+          <input type="number" id="cfgDelayRender" value="4" min="1" max="30" />
         </div>
         <div class="setting-item">
           <label for="cfgDelayAcc">Nghỉ giữa các acc (s):</label>
-          <input type="number" id="cfgDelayAcc" value="8" min="2" max="60" />
+          <input type="number" id="cfgDelayAcc" value="10" min="2" max="60" />
         </div>
       </div>
 
