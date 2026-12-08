@@ -304,12 +304,72 @@
         });
         if (pkmBtn) {
           console.log("[PA Main World] Đang click chọn Pokémon Go từ Main World...");
+          try { pkmBtn.scrollIntoView({ block: "nearest", inline: "nearest" }); } catch (e) {}
+          const opts = { bubbles: true, cancelable: true, view: window };
+          try { pkmBtn.dispatchEvent(new MouseEvent("mouseenter", opts)); } catch (e) {}
+          try { pkmBtn.dispatchEvent(new MouseEvent("mousedown", opts)); } catch (e) {}
+          try { pkmBtn.dispatchEvent(new MouseEvent("mouseup", opts)); } catch (e) {}
           pkmBtn.click();
-          const hl = pkmBtn.querySelector("ngb-highlight");
-          if (hl) hl.click();
         }
       } catch (err) {
         console.warn("[PA Main World] Lỗi SELECT_GAME:", err);
+      }
+    }
+
+    // -------------------------------------------------------------
+    // ACTION 5.5: MỞ DROPDOWN TYPEAHEAD-FOCUS TRONG MAIN CONTEXT (KHÔNG GÕ CHỮ)
+    // -------------------------------------------------------------
+    if (action === "OPEN_GAME_DROPDOWN") {
+      try {
+        const inp = document.querySelector(
+          'app-index input#typeahead-focus, input#typeahead-focus, input[placeholder="Select a game..."], .game-search input'
+        );
+        if (inp) {
+          const opts = { bubbles: true, cancelable: true, view: window };
+          inp.focus();
+          inp.dispatchEvent(new FocusEvent("focus", { bubbles: true }));
+          inp.dispatchEvent(new MouseEvent("mousedown", opts));
+          inp.dispatchEvent(new MouseEvent("mouseup", opts));
+          inp.dispatchEvent(new MouseEvent("click", opts));
+          console.log("[PA Main World] Đã kích hoạt mở dropdown typeahead-focus (focus + click)!");
+        }
+      } catch (err) {
+        console.warn("[PA Main World] Lỗi OPEN_GAME_DROPDOWN:", err);
+      }
+    }
+
+    // -------------------------------------------------------------
+    // ACTION 6: KÍCH HOẠT TYPEAHEAD TÌM GAME TRONG MAIN CONTEXT (ANGULAR ZONE)
+    // -------------------------------------------------------------
+    if (action === "TRIGGER_GAME_SEARCH") {
+      try {
+        const searchTerm = event.data.searchTerm || "Pokémon Go";
+        const inp = document.querySelector(
+          'app-index input#typeahead-focus, input#typeahead-focus, input[placeholder="Select a game..."], .game-search input'
+        );
+        if (inp) {
+          const opts = { bubbles: true, cancelable: true, view: window };
+          inp.focus();
+          inp.dispatchEvent(new FocusEvent("focus", { bubbles: true }));
+          inp.dispatchEvent(new MouseEvent("mousedown", opts));
+          inp.dispatchEvent(new MouseEvent("mouseup", opts));
+          inp.dispatchEvent(new MouseEvent("click", opts));
+
+          const nativeSetter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set;
+          if (nativeSetter) {
+            nativeSetter.call(inp, searchTerm);
+          } else {
+            inp.value = searchTerm;
+          }
+
+          try {
+            inp.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: searchTerm }));
+          } catch (e) {}
+          inp.dispatchEvent(new Event("input", { bubbles: true }));
+          console.log(`[PA Main World] Đã kích hoạt typeahead-focus với từ khóa: "${searchTerm}"`);
+        }
+      } catch (err) {
+        console.warn("[PA Main World] Lỗi TRIGGER_GAME_SEARCH:", err);
       }
     }
   });

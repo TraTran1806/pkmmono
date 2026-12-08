@@ -114,7 +114,14 @@ textarea:focus {
   box-sizing: border-box;
 }
 
+.btn-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
 button.primary-btn {
+  width: 100%;
   padding: 12px;
   background: linear-gradient(135deg, #0070ba 0%, #005088 100%);
   border: none;
@@ -135,6 +142,24 @@ button.primary-btn:hover {
 
 button.primary-btn:active {
   transform: translateY(0);
+}
+
+button.danger-btn {
+  width: 100%;
+  padding: 10px;
+  background: linear-gradient(135deg, #e53e3e 0%, #c53030 100%);
+  border: none;
+  border-radius: 8px;
+  color: #ffffff;
+  font-weight: 700;
+  font-size: 13px;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
+}
+
+button.danger-btn:hover {
+  background: linear-gradient(135deg, #c53030 0%, #9b2c2c 100%);
 }
 
 .status-box {

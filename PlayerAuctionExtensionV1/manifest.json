@@ -1,9 +1,9 @@
 {
   "manifest_version": 3,
   "name": "PlayerAuctions Extension V1",
-  "version": "1.0",
+  "version": "1.1",
   "description": "Tự động điền form và tạo offer Pokémon Go trên PlayerAuctions",
-  "permissions": ["activeTab", "scripting"],
+  "permissions": ["activeTab", "scripting", "storage"],
   "host_permissions": [
     "http://localhost:8080/*",
     "https://*.playerauctions.com/*",
@@ -15,6 +15,11 @@
       "js": ["main_world.js"],
       "world": "MAIN",
       "run_at": "document_start"
+    },
+    {
+      "matches": ["https://*.playerauctions.com/*", "http://*.playerauctions.com/*"],
+      "js": ["content_script.js"],
+      "run_at": "document_idle"
     }
   ],
   "web_accessible_resources": [
